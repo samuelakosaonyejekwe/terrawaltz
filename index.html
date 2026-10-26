@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TerraWaltz — NISAR Surface Change Studio</title>
+<meta name="description" content="Track and visualise Earth's surface change — floods, fires, earthquakes, volcanoes, glaciers, crops — with live radar data from the NASA-ISRO NISAR mission. Works offline and installs on any device.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://gibs.earthdata.nasa.gov https://*.tile.openstreetmap.org https://nisar.asf.earthdatacloud.nasa.gov https://*.cloudfront.net; connect-src 'self' https://cmr.earthdata.nasa.gov https://nisar.asf.earthdatacloud.nasa.gov https://*.cloudfront.net https://eonet.gsfc.nasa.gov https://earthquake.usgs.gov https://nominatim.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://gibs.earthdata.nasa.gov https://*.tile.openstreetmap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#120c2c">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TerraWaltz">
+<meta name="application-name" content="TerraWaltz">
+<meta property="og:title" content="TerraWaltz — NISAR Surface Change Studio">
+<meta property="og:description" content="Live NASA-ISRO NISAR radar data to see floods, fires, quakes, volcanoes, glaciers and crops change — anywhere on Earth.">
+<meta property="og:image" content="icons/icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://cmr.earthdata.nasa.gov" crossorigin>
+<link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="nav-arrows" role="group" aria-label="Page history">
+    <button id="navBack" class="arrow" aria-label="Go back" title="Back (Alt+←)" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5 8 12l7.5 7.5"/></svg>
+    </button>
+    <button id="navFwd" class="arrow" aria-label="Go forward" title="Forward (Alt+→)" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4.5 16 12l-7.5 7.5"/></svg>
+    </button>
+  </div>
+  <a href="#/" class="brand" aria-label="TerraWaltz home">
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="14" fill="#1a1240"/>
+      <rect x="27" y="10" width="10" height="10" rx="2" fill="#ececff"/>
+      <rect x="13" y="13" width="12" height="4" fill="#7b5cff"/><rect x="39" y="13" width="12" height="4" fill="#7b5cff"/>
+      <path d="M26 24a9 9 0 0 0 12 0M22 29a15 15 0 0 0 20 0" stroke="#7b5cff" stroke-width="3" fill="none" stroke-linecap="round"/>
+      <path d="M18 34a21 21 0 0 0 28 0" stroke="#b5e853" stroke-width="3.4" fill="none" stroke-linecap="round"/>
+      <path d="M10 48c4-6 8-6 11 0s7 6 11 0 7-6 11 0 7 6 11 0" stroke="#b5e853" stroke-width="3.4" fill="none" stroke-linecap="round"/>
+    </svg>
+    <span class="brand-text">Terra<b>Waltz</b></span>
+  </a>
+  <nav class="mainnav" aria-label="Main">
+    <a href="#/" data-route="live"><span class="ni" aria-hidden="true">◉</span><span>Live</span></a>
+    <a href="#/explore" data-route="explore"><span class="ni" aria-hidden="true">⌖</span><span>Explore</span></a>
+    <a href="#/change" data-route="change"><span class="ni" aria-hidden="true">◐</span><span>Change Lab</span></a>
+    <a href="#/events" data-route="events"><span class="ni" aria-hidden="true">⚑</span><span>Events</span></a>
+    <a href="#/watch" data-route="watch"><span class="ni" aria-hidden="true">★</span><span>Watch</span></a>
+    <a href="#/learn" data-route="learn"><span class="ni" aria-hidden="true">?</span><span>Learn</span></a>
+  </nav>
+  <div class="top-actions">
+    <span id="netStatus" class="net" role="status" aria-live="polite" title="Connection status"></span>
+    <button id="installBtn" class="btn btn-install" type="button" aria-label="Install or download the app">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg><span>Install</span>
+    </button>
+    <button id="themeBtn" class="icon-btn" type="button" aria-label="Toggle light/dark theme" title="Theme">◑</button>
+    <a href="#/about" class="icon-btn" aria-label="About and data sources" title="About">i</a>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <div class="boot" id="boot">
+    <div class="boot-pulse"></div>
+    <p>Tuning into NISAR…</p>
+  </div>
+</main>
+
+<nav class="tabbar" aria-label="Main (mobile)">
+  <a href="#/" data-route="live"><span aria-hidden="true">◉</span>Live</a>
+  <a href="#/explore" data-route="explore"><span aria-hidden="true">⌖</span>Explore</a>
+  <a href="#/change" data-route="change"><span aria-hidden="true">◐</span>Change</a>
+  <a href="#/events" data-route="events"><span aria-hidden="true">⚑</span>Events</a>
+  <a href="#/more" data-route="more"><span aria-hidden="true">≡</span>More</a>
+</nav>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="modalRoot"></div>
+
+<noscript><div class="noscript">TerraWaltz needs JavaScript to fetch live NISAR radar data. Please enable it.</div></noscript>
+
+<script src="vendor/leaflet/leaflet.js" defer></script>
+<script src="js/idb.js" defer></script>
+<script src="js/core.js" defer></script>
+<script src="js/nisar.js" defer></script>
+<script src="js/views.js" defer></script>
+<script src="js/learn.js" defer></script>
+<script src="js/app.js" defer></script>
+</body>
+</html>

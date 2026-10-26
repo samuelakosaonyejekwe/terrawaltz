@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "date": "2026-10-26",
+  "notes": [
+    "Live NISAR feed: newest GCOV, GUNW, GOFF and Urgent-Response passes from NASA",
+    "Change Lab: swipe, flicker and change maps between any two dates",
+    "Event Radar: NASA EONET + USGS hazards matched to NISAR before/after passes",
+    "Installable on any device, works offline and in airplane mode"
+  ]
+}

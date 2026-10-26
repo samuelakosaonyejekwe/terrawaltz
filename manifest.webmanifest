@@ -1,0 +1,25 @@
+{
+  "name": "TerraWaltz — NISAR Surface Change Studio",
+  "short_name": "TerraWaltz",
+  "description": "Track and visualise Earth's surface change with live NASA-ISRO NISAR radar data. Works offline.",
+  "id": "./",
+  "start_url": "./#/",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0d0a22",
+  "theme_color": "#120c2c",
+  "categories": ["education", "science", "utilities", "weather"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Change Lab", "url": "./#/change", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Events", "url": "./#/events", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Watchlist", "url": "./#/watch", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
