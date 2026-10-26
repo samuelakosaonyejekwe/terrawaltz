@@ -14,10 +14,30 @@ Built for the **2026 NASA Space Apps Challenge — “Dancing with the SARs”**
 - **Learn** — interactive scattering mechanisms, a live interferogram fringe simulator (L vs S vs C band), a field guide and a quiz.
 
 ## Install / offline
-Installable on Android, iPhone/iPad, Windows, macOS, Linux and ChromeOS (PWA). The app shell, viewed radar images, map tiles and query results are cached, so it opens and works in airplane mode. A pop-up announces new versions. A ZIP of the app can be downloaded from the Install page.
+Installable on Android, iPhone/iPad, Windows, macOS, Linux and ChromeOS (PWA). The app opens from the device; viewed radar images, map tiles and query results are kept for offline use (with their real age shown), so it works in airplane mode. **Watch → Save offline** keeps a place's data permanently. A pop-up announces new versions with release notes. A ZIP of the app can be downloaded from the Install page and opened from a file (live data needs internet; offline install needs the web address).
 
 ## No server
 TerraWaltz is a static site. Every visitor's browser fetches data directly from NASA's public, CORS-enabled APIs (CMR, ASF browse imagery, EONET, GIBS) and USGS — so it stays fresh with no backend and no dependency on any one machine.
+
+## Project layout
+| Path | Role |
+|---|---|
+| `index.html`, `css/app.css` | App shell and styles |
+| `js/release.js` | **Single source** of the version number and release notes (page + service worker) |
+| `js/shared.js` | NISAR logic shared by the page and the service worker: CMR queries, parsing, pass grouping and prediction, new-pass detection |
+| `js/idb.js` | IndexedDB store: watchlist and timestamped offline copies of API data (capped, oldest trimmed first) |
+| `js/core.js` | Router, history arrows, networking, install and update flow |
+| `js/nisar.js` | Imagery: georeferencing, reprojection, change detection, calendar export, Python kits |
+| `js/views.js`, `js/learn.js` | Pages |
+| `js/theme.js` | Applies the theme before first paint |
+| `sw.js` | Offline shell, bounded image/tile caches, background refresh |
+| `tools/build.js` | Release tool (Node, no dependencies) |
+| `vendor/` | Leaflet 1.9.4 (BSD-2, licence included) and qrcode-generator 1.4.4 (MIT) |
+
+## Releasing a change
+1. Edit the code; bump `version` and `notes` in `js/release.js`.
+2. Run `node tools/build.js`. It stamps `sw.js` with a hash of every offline file, so installed apps detect the update and show the update pop-up with those notes.
+3. `node tools/build.js --check` verifies the stamp and that every file the page loads is available offline.
 
 ## Method notes
 - NISAR `LATLON` browse PNGs are georeferenced by matching their valid-pixel extent to the CMR footprint extent, then reprojected row-by-row to Web-Mercator.

@@ -34,7 +34,7 @@
   ];
 
   TW.views.learn = { title: 'Learn', render: function (page) {
-    var raf = null, alive = true;
+    var raf = null;
     page.innerHTML = '<div class="page-head"><div><div class="kicker">Learn</div><h1>How radar sees Earth change</h1><p>NISAR doesn\'t take photos. It sends microwave pulses and records the echo — how strong it is (backscatter) and its exact timing (phase). Both change when the surface changes.</p></div></div>' +
       '<div class="grid g2"><div class="card"><h2>1 · What makes an echo bright or dark?</h2><p class="small muted">Tap a surface.</p><div class="mech" id="mech">' + MECH.map(function (m, i) {
         return '<button aria-pressed="' + (i === 0) + '" data-m="' + i + '"><svg viewBox="0 0 200 110" aria-hidden="true">' + m.svg + '</svg><b>' + esc(m.n) + '</b><div class="small muted">' + esc(m.tone) + '</div></button>';
@@ -71,7 +71,8 @@
       for (var j = 0; j < N; j++) for (var i = 0; i < N; i++) {
         var x = (i / N - 0.5) * 2 * half, y = (j / N - 0.5) * 2 * half, r2 = x * x + y * y, R3 = Math.pow(r2 + D * D, 1.5);
         var uz = U * D * D * D / R3, ux = U * D * D * x / R3;
-        var los = uz * Math.cos(inc) + ux * Math.sin(inc);
+        /* line-of-sight change toward a satellite west of the scene looking east: ground→satellite unit vector (−sin θ, 0, cos θ) */
+        var los = uz * Math.cos(inc) - ux * Math.sin(inc);
         var ph = los / (lam / 2) + noise[j * N + i] * sig / (2 * Math.PI);
         var t = ph - Math.floor(ph), c = cyc(t), o = (j * N + i) * 4;
         d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
@@ -82,7 +83,8 @@
       $('#dV', page).textContent = D + ' km';
       $('#vV', page).textContent = V + '%';
       $('#simTxt', page).innerHTML = '≈<b>' + fr.toFixed(1) + '</b> fringes from centre to edge. One colour cycle = <b>' + (lam / 2).toFixed(1) + ' cm</b> of line-of-sight motion. ' +
-        (lam > 20 ? 'L-band stays readable through vegetation.' : 'Shorter wavelength: more fringes per cm (more sensitive) but noise from vegetation scrambles them faster.');
+        (lam > 20 ? 'L-band stays readable through vegetation.' : 'Shorter wavelength: more fringes per cm (more sensitive) but noise from vegetation scrambles them faster.') +
+        '<br><span class="tiny faint">Model: Mogi point source, satellite looking east at 37° incidence, 40 km wide view. Decorrelation noise levels are illustrative.</span>';
     }
     ['u', 'd', 'v'].forEach(function (id) { $('#' + id, page).addEventListener('input', function () { if (raf) cancelAnimationFrame(raf); raf = requestAnimationFrame(sim); }); });
     TW.on($('#band', page), 'click', '[data-b]', function (e, t) { lam = +t.getAttribute('data-b'); TW.$$('#band button', page).forEach(function (b) { b.setAttribute('aria-pressed', b === t); }); sim(); });
@@ -107,6 +109,6 @@
       });
     }
     quiz();
-    return function () { alive = false; if (raf) cancelAnimationFrame(raf); };
+    return function () { if (raf) cancelAnimationFrame(raf); };
   } };
 })(window);

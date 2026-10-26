@@ -2,102 +2,43 @@
    Web-Mercator reprojection and in-browser change detection. */
 (function (g) {
   'use strict';
-  var TW = g.TW;
-  var CMR = 'https://cmr.earthdata.nasa.gov/search/granules.json';
+  var TW = g.TW, S = g.TWS;
 
-  var P = TW.PRODUCTS = {
-    GCOV: { id: 'C2854338529-ASF', name: 'Backscatter (GCOV)', short: 'Backscatter', color: '#b5e853',
+  TW.PRODUCTS = {
+    GCOV: { name: 'Backscatter (GCOV)', short: 'Backscatter', color: '#b5e853',
       what: 'Geocoded polarimetric covariance — how strongly the ground echoes L-band radar. Reveals floods, deforestation, burn scars, crops, ice and new construction.' },
-    GUNW: { id: 'C2854335566-ASF', name: 'Interferogram (GUNW)', short: 'Deformation', color: '#c084fc',
+    GUNW: { name: 'Interferogram (GUNW)', short: 'Deformation', color: '#c084fc',
       what: 'Geocoded unwrapped interferogram — phase difference between two passes. Colour bands (fringes) map ground motion from earthquakes, volcanoes, subsidence and landslides.' },
-    GOFF: { id: 'C2854341702-ASF', name: 'Pixel offsets (GOFF)', short: 'Motion', color: '#38bdf8',
+    GOFF: { name: 'Pixel offsets (GOFF)', short: 'Motion', color: '#38bdf8',
       what: 'Geocoded pixel offsets — how far each patch of ground moved between passes. Ideal for fast motion such as glaciers, ice streams and large landslides.' },
-    UR: { id: 'C2887502657-ASF', name: 'Urgent Response (L2)', short: 'Rapid', color: '#ff9f43',
-      what: 'Urgent-response NISAR products processed rapidly for disasters and emergencies.' },
-    SME2: { id: 'C2854344945-ASF', name: 'Soil moisture (SME2)', short: 'Soil moisture', color: '#f472b6',
-      what: 'Level-3 soil moisture retrieved from NISAR backscatter (coverage only; no browse image).' }
+    UR: { name: 'Urgent Response (L2)', short: 'Rapid', color: '#ff9f43',
+      what: 'Urgent-response NISAR products processed rapidly for disasters and emergencies.' }
   };
-  TW.PRODUCT_KEYS = ['GCOV', 'GUNW', 'GOFF', 'UR'];
-  TW.LAMBDA_CM = 23.84; /* NISAR L-band wavelength */
-
-  /* ---------- parsing ---------- */
-  function parsePoly(entry) {
-    var s = entry.polygons && entry.polygons[0] && entry.polygons[0][0];
-    if (!s) return null;
-    var n = s.trim().split(/\s+/).map(Number), out = [];
-    for (var i = 0; i + 1 < n.length; i += 2) out.push([n[i], n[i + 1]]);
-    return out;
-  }
-  function toISO(s) { return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8) + 'T' + s.slice(9, 11) + ':' + s.slice(11, 13) + ':' + s.slice(13, 15) + 'Z'; }
-  TW.parseGranule = function (e) {
-    var title = e.title || e.producer_granule_id || '', p = title.split('_');
-    var dates = title.match(/\d{8}T\d{6}/g) || [];
-    var poly = parsePoly(e);
-    var g2 = {
-      id: e.id, title: title, product: p[3] || '?', pipeline: p[2] || '', urgent: p[2] === 'UR',
-      cycle: p[4], track: p[5], dir: p[6] === 'A' ? 'Ascending' : 'Descending', dirCode: p[6], frame: p[7],
-      stack: (p[5] || '') + '_' + (p[6] || '') + '_' + (p[7] || ''),
-      start: e.time_start, end: e.time_end, updated: e.updated, size: e.granule_size ? +e.granule_size : null,
-      poly: poly, browse: null, thumb: null, h5: null, qa: null, pol: null
-    };
-    if (g2.product === 'GCOV') g2.pol = p[9];
-    if ((g2.product === 'GUNW' || g2.product === 'GOFF') && dates.length >= 3) { g2.ref = toISO(dates[0]); g2.sec = toISO(dates[2]); }
-    if (poly) {
-      var la = poly.map(function (q) { return q[0]; }), lo = poly.map(function (q) { return q[1]; });
-      g2.bbox = { s: Math.min.apply(null, la), n: Math.max.apply(null, la), w: Math.min.apply(null, lo), e: Math.max.apply(null, lo) };
-      g2.center = [(g2.bbox.s + g2.bbox.n) / 2, (g2.bbox.w + g2.bbox.e) / 2];
-      g2.dateline = g2.bbox.e - g2.bbox.w > 180;
-    }
-    (e.links || []).forEach(function (l) {
-      var h = l.href || '';
-      if (h.indexOf('https://') !== 0) return;
-      if (/_LATLON_thumbnail\.png$/.test(h)) g2.thumb = h;
-      else if (/_LATLON\.png$/.test(h)) g2.browse = h;
-      else if (/\.h5$/.test(h) && !g2.h5) g2.h5 = h;
-      else if (/_QA_REPORT\.pdf$/.test(h)) g2.qa = h;
-    });
-    return g2;
-  };
+  TW.PRODUCT_KEYS = S.PRODUCT_KEYS;
+  TW.LAMBDA_CM = 23.84; /* NISAR L-band wavelength: c / 1.257 GHz */
+  TW.REPEAT_DAYS = S.REPEAT_DAYS;
+  TW.parseGranule = S.parseGranule;
+  TW.cmrUrl = S.cmrUrl;
+  TW.groupStacks = S.groupStacks;
+  TW.predictPasses = S.predictPasses;
+  TW.latencyHours = S.latencyHours;
 
   /* ---------- CMR queries (live from NASA, from each visitor's browser) ---------- */
-  function ids(products) { return products.map(function (k) { return 'collection_concept_id=' + P[k].id; }).join('&'); }
-  function iso(d) { return new Date(d).toISOString().replace(/\.\d{3}Z$/, 'Z'); }
-  TW.cmrUrl = function (q) {
-    var u = CMR + '?' + ids(q.products || ['GCOV']) + '&sort_key=' + (q.sort || '-start_date') + '&page_size=' + (q.limit == null ? 100 : q.limit);
-    if (q.point) u += '&point=' + q.point[1].toFixed(4) + ',' + q.point[0].toFixed(4);
-    if (q.bbox) u += '&bounding_box=' + [q.bbox.w, q.bbox.s, q.bbox.e, q.bbox.n].map(function (x) { return (+x).toFixed(3); }).join(',');
-    if (q.from || q.to) u += '&temporal=' + (q.from ? iso(q.from) : '') + ',' + (q.to ? iso(q.to) : '');
-    return u;
-  };
   TW.search = function (q) {
-    return TW.getJSON(TW.cmrUrl(q), { key: q.key }).then(function (r) {
-      var list = (r.data.feed && r.data.feed.entry || []).map(TW.parseGranule);
+    return TW.getJSON(S.cmrUrl(q), { key: q.key }).then(function (r) {
+      var list = (r.data.feed && r.data.feed.entry || []).map(S.parseGranule);
       return { granules: list, hits: r.hits, stale: r.stale, time: r.time };
     });
   };
   TW.count = function (products, from, to, key) {
-    return TW.getJSON(TW.cmrUrl({ products: products, limit: 0, from: from, to: to }), { key: key }).then(function (r) { return r.hits; });
-  };
-  /* Group granules by repeat-pass stack (same track, direction and frame = same viewing geometry). */
-  TW.groupStacks = function (list) {
-    var m = {};
-    list.forEach(function (x) { (m[x.stack] = m[x.stack] || { key: x.stack, track: x.track, dir: x.dir, frame: x.frame, items: [] }).items.push(x); });
-    return Object.keys(m).map(function (k) {
-      /* one entry per pass: the same acquisition can appear as standard (PR) and urgent-response (UR) products */
-      var seen = {};
-      m[k].items.sort(function (a, b) { return a.start < b.start ? -1 : 1; });
-      m[k].items = m[k].items.filter(function (x) {
-        var key = x.product + (x.ref || '') + (x.start || '').slice(0, 15), prev = seen[key];
-        if (prev) { if (prev.urgent && !x.urgent) { prev.dupOf = x; seen[key] = x; return true; } return false; }
-        seen[key] = x; return true;
-      }).filter(function (x) { return !x.dupOf; });
-      return m[k];
-    }).sort(function (a, b) { return b.items.length - a.items.length; });
+    return TW.getJSON(S.cmrUrl({ products: products, limit: 0, from: from, to: to }), { key: key }).then(function (r) { return { n: r.hits, stale: r.stale, time: r.time }; });
   };
 
   /* ---------- browse images ---------- */
-  var imgCache = [], IMG_MAX = 4;
-  /* Load a NISAR browse PNG (public, CORS-enabled) into ImageData; cached by the service worker for offline use. */
+  /* Decoded images are large (a 1.6k×1.6k browse PNG is ~11 MB as pixels), so only a few are kept in
+     memory; the service worker keeps the compressed files for instant re-use. */
+  var imgCache = [], IMG_MAX = 3;
+  /* Load a NISAR browse PNG (public, CORS-enabled) and decode it to ImageData. */
   TW.loadImage = function (url) {
     for (var i = 0; i < imgCache.length; i++) if (imgCache[i].url === url) return imgCache[i].p;
     var p = TW.fetchT(url, 60000, { mode: 'cors', credentials: 'omit' }).then(function (r) {
@@ -108,11 +49,12 @@
         var u = URL.createObjectURL(blob), im = new Image();
         im.onload = function () {
           var c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
-          var ctx = c.getContext('2d'); ctx.drawImage(im, 0, 0);
-          var data;
+          var ctx = c.getContext('2d'), data;
+          ctx.drawImage(im, 0, 0);
           try { data = ctx.getImageData(0, 0, c.width, c.height); } catch (e) { URL.revokeObjectURL(u); rej(e); return; }
           URL.revokeObjectURL(u);
-          res({ canvas: c, data: data, w: c.width, h: c.height });
+          c.width = c.height = 0; /* release the canvas backing store; only the pixels are kept */
+          res({ data: data, w: data.width, h: data.height });
         };
         im.onerror = function () { URL.revokeObjectURL(u); rej(new Error('Could not decode browse image')); };
         im.src = u;
@@ -148,14 +90,15 @@
   /* Re-project rows from equal-angle latitude to Web-Mercator so the overlay sits exactly on the basemap. */
   TW.mercatorOverlay = function (img, geo) {
     var n = Math.min(85, geo.north), s = Math.max(-85, geo.south);
-    var c = document.createElement('canvas'); c.width = img.w; c.height = img.h;
-    var ctx = c.getContext('2d'), yN = mercY(n), yS = mercY(s);
-    for (var j = 0; j < c.height; j++) {
-      var lat = invMerc(yN - (j + 0.5) / c.height * (yN - yS));
+    var src = img.data.data, W = img.w, out = new ImageData(W, img.h), o = out.data, yN = mercY(n), yS = mercY(s);
+    for (var j = 0; j < img.h; j++) {
+      var lat = invMerc(yN - (j + 0.5) / img.h * (yN - yS));
       var sr = Math.floor((geo.north - lat) / geo.dy);
       if (sr < 0 || sr >= img.h) continue;
-      ctx.drawImage(img.canvas, 0, sr, img.w, 1, 0, j, c.width, 1);
+      o.set(src.subarray(sr * W * 4, (sr + 1) * W * 4), j * W * 4);
     }
+    var c = document.createElement('canvas'); c.width = W; c.height = img.h;
+    c.getContext('2d').putImageData(out, 0, 0);
     return { canvas: c, bounds: [[s, geo.west], [n, geo.east]] };
   };
   TW.overlayUrl = function (canvas) {
@@ -295,51 +238,36 @@
   };
 
 
-  /* ---------- pass prediction (NISAR flies an exact 12-day repeat orbit) ---------- */
-  TW.REPEAT_DAYS = 12;
-  TW.predictPasses = function (granules, horizonDays) {
-    var acq = granules.filter(function (x) { return x.product === 'GCOV' || x.product === 'GSLC' || x.product === 'RSLC'; });
-    if (!acq.length) acq = granules.filter(function (x) { return x.sec; }).map(function (x) { return { stack: x.stack, track: x.track, dir: x.dir, frame: x.frame, start: x.sec }; });
-    var now = Date.now(), rep = TW.REPEAT_DAYS * 864e5, out = [];
-    TW.groupStacks(acq).forEach(function (st) {
-      var last = new Date(st.items[st.items.length - 1].start).getTime(), t = last;
-      while (t <= now) t += rep;
-      var gaps = [];
-      for (var i = 1; i < st.items.length; i++) gaps.push(TW.days(st.items[i - 1].start, st.items[i].start));
-      var regular = gaps.filter(function (g) { return g % TW.REPEAT_DAYS === 0; }).length;
-      out.push({ stack: st.key, track: st.track, dir: st.dir, frame: st.frame, last: new Date(last).toISOString(), next: new Date(t).toISOString(), count: st.items.length,
-        confidence: st.items.length < 2 ? 'low' : regular / gaps.length > 0.8 ? 'high' : 'medium' });
-    });
-    out.sort(function (a, b) { return a.next < b.next ? -1 : 1; });
-    return horizonDays ? out.filter(function (p) { return new Date(p.next) - now < horizonDays * 864e5; }) : out;
-  };
-  /* Typical time from acquisition to publication in NASA's archive, measured from the granules themselves. */
-  TW.latencyHours = function (granules) {
-    /* only recent granules: older ones get re-processed later, which moves their "updated" date */
-    var recent = Date.now() - 30 * 864e5;
-    var l = granules.filter(function (x) { return x.updated && x.start && new Date(x.start).getTime() > recent; }).map(function (x) { return (new Date(x.updated) - new Date(x.start)) / 36e5; }).filter(function (h) { return h > 0 && h < 24 * 14; });
-    if (!l.length) return 48;
-    l.sort(function (a, b) { return a - b; });
-    return Math.round(l[l.length >> 1]);
-  };
-
   /* ---------- calendar export: native alerts on any phone/computer, even with the app closed ---------- */
   function icsDate(d) { return new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); }
-  function icsText(t) { return String(t).replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
-  function fold(line) { var out = [], s = line; while (s.length > 73) { out.push(s.slice(0, 73)); s = ' ' + s.slice(73); } out.push(s); return out.join('\r\n'); }
+  /* RFC 5545: escape \\ ; , and newlines in text values */
+  function icsText(t) { return String(t).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+  function utf8Len(ch) { var c = ch.codePointAt(0); return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
+  /* RFC 5545: lines are at most 75 octets; fold on whole characters (never inside a UTF-8 sequence or emoji) */
+  function fold(line) {
+    var out = [], cur = '', n = 0;
+    Array.from(line).forEach(function (ch) {
+      var l = utf8Len(ch);
+      if (n + l > 75) { out.push(cur); cur = ' '; n = 1; }
+      cur += ch; n += l;
+    });
+    out.push(cur);
+    return out.join('\r\n');
+  }
   TW.makeICS = function (places) {
-    var L2 = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TerraWaltz//NISAR passes//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:NISAR passes (TerraWaltz)', 'REFRESH-INTERVAL;VALUE=DURATION:P1D'];
+    var L2 = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TerraWaltz//NISAR passes//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:NISAR passes (TerraWaltz)'];
     var stamp = icsDate(Date.now()), base = location.href.split('#')[0];
     places.forEach(function (pl) {
-      (pl.passes || []).forEach(function (p, i) {
+      (pl.passes || []).forEach(function (p) {
+        var lat = pl.latencyH || S.DEFAULT_LATENCY_H;
         var link = base + TW.buildHash('change', { lat: pl.lat.toFixed(4), lon: pl.lon.toFixed(4), name: pl.name });
         var what = 'NISAR T' + p.track + ' ' + p.dir + ' F' + p.frame;
         [['pass', p.next, '🛰 NISAR pass over ' + pl.name, 'Predicted ' + what + ' radar acquisition (12-day repeat orbit).'],
-         ['data', new Date(new Date(p.next).getTime() + (pl.latencyH || 48) * 36e5).toISOString(), '📡 New NISAR data likely ready: ' + pl.name, 'Typical publication delay ≈ ' + Math.round((pl.latencyH || 48) / 24 * 10) / 10 + ' days. Open TerraWaltz to see what changed.']
+         ['data', new Date(new Date(p.next).getTime() + lat * 36e5).toISOString(), '📡 New NISAR data likely ready: ' + pl.name, 'Typical publication delay ≈ ' + Math.round(lat / 24 * 10) / 10 + ' days. Open TerraWaltz to see what changed.']
         ].forEach(function (ev) {
           L2.push('BEGIN:VEVENT', 'UID:tw-' + ev[0] + '-' + p.stack + '-' + pl.lat.toFixed(3) + '_' + pl.lon.toFixed(3) + '@terrawaltz', 'DTSTAMP:' + stamp,
             'DTSTART:' + icsDate(ev[1]), 'DTEND:' + icsDate(new Date(ev[1]).getTime() + 15 * 60000), 'RRULE:FREQ=DAILY;INTERVAL=' + TW.REPEAT_DAYS + ';COUNT=30',
-            fold('SUMMARY:' + icsText(ev[2])), fold('DESCRIPTION:' + icsText(ev[3] + ' ' + link)), 'GEO:' + pl.lat.toFixed(4) + ';' + pl.lon.toFixed(4), fold('URL:' + link));
+            fold('SUMMARY:' + icsText(ev[2])), fold('DESCRIPTION:' + icsText(ev[3] + ' ' + link)), 'GEO:' + pl.lat.toFixed(4) + ';' + pl.lon.toFixed(4), fold('URL;VALUE=URI:' + link));
           if (ev[0] === 'data') L2.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold('DESCRIPTION:' + icsText(ev[2])), 'TRIGGER:PT0M', 'END:VALARM');
           L2.push('END:VEVENT');
         });
@@ -418,15 +346,26 @@
       '        return np.where(den > 0.5, num / den, np.nan)',
       '',
       'earthaccess.login()',
-      'paths = earthaccess.download([BEFORE_URL, AFTER_URL], local_path="nisar_data")',
-      'A, xa, ya, pol, epsg = crop(paths[0])',
-      'B, xb, yb, _, _ = crop(paths[1], pol)',
-      '# put B on A\'s grid (same track/frame products share a geocoding grid; nearest index is exact then)',
-      'B = B[np.abs(yb[None, :] - ya[:, None]).argmin(1)][:, np.abs(xb[None, :] - xa[:, None]).argmin(1)]',
-      'ratio_db = 10 * np.log10(boxcar(B, LOOKS) / boxcar(A, LOOKS))',
+      'files = earthaccess.download([BEFORE_URL, AFTER_URL], local_path="nisar_data")',
+      'local = {os.path.basename(str(p)): str(p) for p in files}',
+      'try:',
+      '    path_a, path_b = (local[os.path.basename(u)] for u in (BEFORE_URL, AFTER_URL))',
+      'except KeyError:',
+      '    sys.exit("Download failed - check your Earthdata login and try again")',
+      'A, xa, ya, pol, epsg = crop(path_a)',
+      'B, xb, yb, _, _ = crop(path_b, pol)',
+      '# put B on A\'s grid by nearest coordinate; pixels B does not cover become NaN instead of edge copies',
+      'iy = np.abs(yb[None, :] - ya[:, None]).argmin(1)',
+      'ix = np.abs(xb[None, :] - xa[:, None]).argmin(1)',
+      'dy, dx = abs(ya[1] - ya[0]) if len(ya) > 1 else 1.0, abs(xa[1] - xa[0]) if len(xa) > 1 else 1.0',
+      'B = B[iy][:, ix]',
+      'B[np.abs(yb[iy] - ya) > dy / 2, :] = np.nan',
+      'B[:, np.abs(xb[ix] - xa) > dx / 2] = np.nan',
+      'with np.errstate(invalid="ignore", divide="ignore"):',
+      '    ratio_db = 10 * np.log10(boxcar(B, LOOKS) / boxcar(A, LOOKS))',
       'ok = np.isfinite(ratio_db)',
       'print(f"Polarisation {pol}, EPSG:{epsg}, {ok.sum()} valid pixels")',
-      'print(f"Median gamma0 before: {10*np.log10(np.nanmedian(A[A>0])):.2f} dB   after: {10*np.log10(np.nanmedian(B[B>0])):.2f} dB")',
+      'print(f"Median gamma0 before: {10*np.log10(np.nanmedian(A[A>0])):.2f} dB   after: {10*np.log10(np.nanmedian(B[np.isfinite(B) & (B>0)])):.2f} dB")',
       'print(f"Brighter by > {THRESH_DB} dB: {100*np.mean(ratio_db[ok] > THRESH_DB):.2f} %")',
       'print(f"Darker  by > {THRESH_DB} dB: {100*np.mean(ratio_db[ok] < -THRESH_DB):.2f} %")',
       'np.savez_compressed("terrawaltz_change.npz", ratio_db=ratio_db, x=xa, y=ya, epsg=epsg)',
@@ -434,7 +373,9 @@
       '    import matplotlib.pyplot as plt',
       '    ext = [xa.min(), xa.max(), ya.min(), ya.max()]',
       '    fig, ax = plt.subplots(1, 3, figsize=(15, 5))',
-      '    for a, img, t in ((ax[0], 10*np.log10(A), "Before γ0 (dB)"), (ax[1], 10*np.log10(B), "After γ0 (dB)")):',
+      '    with np.errstate(invalid="ignore", divide="ignore"):',
+      '        db_a, db_b = 10 * np.log10(A), 10 * np.log10(B)',
+      '    for a, img, t in ((ax[0], db_a, "Before γ0 (dB)"), (ax[1], db_b, "After γ0 (dB)")):',
       '        im = a.imshow(img, cmap="gray", vmin=-25, vmax=0, extent=ext); a.set_title(t); fig.colorbar(im, ax=a)',
       '    im = ax[2].imshow(ratio_db, cmap="RdBu_r", vmin=-6, vmax=6, extent=ext); ax[2].set_title("Change (dB)"); fig.colorbar(im, ax=ax[2])',
       '    fig.suptitle(' + pyStr('NISAR change at ' + o.name) + ')',
@@ -488,7 +429,7 @@
   TW.EVENT_ICONS = { wildfires: '🔥', volcanoes: '🌋', floods: '🌊', severeStorms: '🌀', earthquakes: '⚠️', landslides: '⛰️', seaLakeIce: '🧊', snow: '❄️', drought: '☀️', dustHaze: '🌫️', tempExtremes: '🌡️', manmade: '🏭', waterColor: '💧' };
   TW.fetchEvents = function () {
     var eo = TW.getJSON('https://eonet.gsfc.nasa.gov/api/v3/events?status=all&days=60&limit=300').then(function (r) {
-      return { stale: r.stale, list: (r.data.events || []).map(function (e) {
+      return { stale: r.stale, time: r.time, list: (r.data.events || []).map(function (e) {
         var gm = e.geometry && e.geometry.length ? e.geometry[e.geometry.length - 1] : null, c = gm && gm.coordinates;
         if (!c) return null;
         if (gm.type === 'Polygon') { var ring = c[0], sx = 0, sy = 0; ring.forEach(function (p) { sx += p[0]; sy += p[1]; }); c = [sx / ring.length, sy / ring.length]; }
@@ -497,14 +438,15 @@
       }).filter(Boolean) };
     }).catch(function () { return { list: [], err: true }; });
     var eq = TW.getJSON('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_month.geojson').then(function (r) {
-      return { stale: r.stale, list: (r.data.features || []).filter(function (f) { return f.properties.mag >= 5.5; }).map(function (f) {
+      return { stale: r.stale, time: r.time, list: (r.data.features || []).filter(function (f) { return f.properties.mag >= 5.5; }).map(function (f) {
         return { id: f.id, title: 'M' + f.properties.mag.toFixed(1) + ' earthquake — ' + f.properties.place, cat: 'earthquakes', catTitle: 'Earthquakes', date: new Date(f.properties.time).toISOString(), start: new Date(f.properties.time).toISOString(), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], src: 'USGS', link: f.properties.url, mag: f.properties.mag };
       }) };
     }).catch(function () { return { list: [], err: true }; });
     return Promise.all([eo, eq]).then(function (a) {
       var all = a[0].list.concat(a[1].list).filter(function (e) { return isFinite(e.lat) && isFinite(e.lon); });
       all.sort(function (x, y) { return x.date < y.date ? 1 : -1; });
-      return { list: all, stale: a[0].stale || a[1].stale, err: a[0].err && a[1].err };
+      var times = [a[0], a[1]].filter(function (x) { return x.stale; }).map(function (x) { return x.time; });
+      return { list: all, stale: times.length > 0, time: times.length ? Math.min.apply(null, times) : Date.now(), err: a[0].err && a[1].err };
     });
   };
 })(window);

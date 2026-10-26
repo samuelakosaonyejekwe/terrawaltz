@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>TerraWaltz — NISAR Surface Change Studio</title>
 <meta name="description" content="Track and visualise Earth's surface change — floods, fires, earthquakes, volcanoes, glaciers, crops — with live radar data from the NASA-ISRO NISAR mission. Works offline and installs on any device.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://gibs.earthdata.nasa.gov https://*.tile.openstreetmap.org https://nisar.asf.earthdatacloud.nasa.gov https://*.cloudfront.net; connect-src 'self' https://cmr.earthdata.nasa.gov https://nisar.asf.earthdatacloud.nasa.gov https://*.cloudfront.net https://eonet.gsfc.nasa.gov https://earthquake.usgs.gov https://nominatim.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://gibs.earthdata.nasa.gov https://*.tile.openstreetmap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://server.arcgisonline.com https://gibs.earthdata.nasa.gov https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://nisar.asf.earthdatacloud.nasa.gov https://*.cloudfront.net; connect-src 'self' https://cmr.earthdata.nasa.gov https://nisar.asf.earthdatacloud.nasa.gov https://*.cloudfront.net https://eonet.gsfc.nasa.gov https://earthquake.usgs.gov https://nominatim.openstreetmap.org https://server.arcgisonline.com https://gibs.earthdata.nasa.gov https://*.tile.openstreetmap.org https://tile.openstreetmap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#120c2c">
 <meta name="color-scheme" content="dark light">
@@ -16,7 +16,9 @@
 <meta name="application-name" content="TerraWaltz">
 <meta property="og:title" content="TerraWaltz — NISAR Surface Change Studio">
 <meta property="og:description" content="Live NASA-ISRO NISAR radar data to see floods, fires, quakes, volcanoes, glaciers and crops change — anywhere on Earth.">
-<meta property="og:image" content="icons/icon-512.png">
+<meta property="og:image" content="https://samuelakosaonyejekwe.github.io/terrawaltz/icons/icon-512.png">
+<meta property="og:url" content="https://samuelakosaonyejekwe.github.io/terrawaltz/">
+<meta property="og:type" content="website">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -24,6 +26,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -86,7 +89,9 @@
 <noscript><div class="noscript">TerraWaltz needs JavaScript to fetch live NISAR radar data. Please enable it.</div></noscript>
 
 <script src="vendor/leaflet/leaflet.js" defer></script>
+<script src="js/release.js" defer></script>
 <script src="js/idb.js" defer></script>
+<script src="js/shared.js" defer></script>
 <script src="js/core.js" defer></script>
 <script src="js/nisar.js" defer></script>
 <script src="js/views.js" defer></script>

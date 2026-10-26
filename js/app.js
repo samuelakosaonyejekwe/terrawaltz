@@ -15,6 +15,7 @@
   TW.initInstall();
   TW.startRouter();
   TW.initSW();
+  TW.trimCache().catch(function () { /* storage unavailable */ });
   /* Fresh data on every open: check watched places shortly after start-up and whenever we come back online. */
   setTimeout(function () { TW.checkWatch(false).catch(function () { /* offline */ }); }, 4000);
   window.addEventListener('online', function () { TW.checkWatch(false).catch(function () { /* noop */ }); });

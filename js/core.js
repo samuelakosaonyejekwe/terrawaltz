@@ -1,15 +1,13 @@
 /* TerraWaltz core: helpers, storage, networking, router, history arrows, install + update flows. */
 (function (g) {
   'use strict';
-  var APP_VERSION = '1.1.0';
-  var TW = g.TW = { version: APP_VERSION, views: {} };
+  var TW = g.TW = { version: g.TW_RELEASE.version, release: g.TW_RELEASE, views: {} };
 
   /* ---------- DOM helpers ---------- */
   TW.$ = function (sel, root) { return (root || document).querySelector(sel); };
   TW.$$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   var ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   TW.esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ESC[c]; }); };
-  TW.html = function (el, str) { el.innerHTML = str; return el; };
   TW.el = function (tag, cls, htmlStr) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -59,12 +57,16 @@
   };
   TW.modal = function (innerHtml, opts) {
     opts = opts || {};
-    var root = TW.$('#modalRoot'), bg = TW.el('div', 'modal-bg');
+    var root = TW.$('#modalRoot'), bg = TW.el('div', 'modal-bg'), opener = document.activeElement;
     bg.setAttribute('role', 'dialog'); bg.setAttribute('aria-modal', 'true');
     if (opts.persist) bg.setAttribute('data-persist', '1');
     bg._close = function () { close(); };
     bg.innerHTML = '<div class="modal"><button class="x" aria-label="Close">✕</button>' + innerHtml + '</div>';
-    function close() { bg.remove(); document.removeEventListener('keydown', key); if (opts.onClose) opts.onClose(); }
+    function close() {
+      bg.remove(); document.removeEventListener('keydown', key);
+      if (opener && opener.focus && document.contains(opener)) opener.focus();
+      if (opts.onClose) opts.onClose();
+    }
     function key(e) { if (e.key === 'Escape') close(); }
     bg.addEventListener('click', function (e) { if (e.target === bg || e.target.closest('.x') || e.target.closest('[data-close]')) close(); });
     document.addEventListener('keydown', key);
@@ -83,24 +85,19 @@
     return fetch(url, opts).then(function (r) { clearTimeout(timer); return r; }, function (e) { clearTimeout(timer); throw e; });
   }
   TW.fetchT = fetchT;
-  /* Fetch JSON live; on success remember it, on failure fall back to the last good copy. */
+  /* Fetch JSON live; on success keep a timestamped copy, on failure (offline, server error) return that
+     copy marked stale with its real age. This is the only offline store for API data. */
+  var API_MAX = 160, writes = 0;
+  TW.pinned = function (key) { return /^api:(watch:|saved:)/.test(key) || (TW._pins || {})[key]; };
   TW.getJSON = function (url, o) {
     o = o || {};
     var key = 'api:' + (o.key || url);
     return fetchT(url, o.timeout || 25000, { mode: 'cors', credentials: 'omit' }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var hits = r.headers.get('CMR-Hits');
-      /* The service worker marks responses it served from its offline cache; treat those as saved data. */
-      if (r.headers.get('X-TW-Offline') || !TW.online()) {
-        var saved = +r.headers.get('X-TW-Saved') || null;
-        return KV.get(key).then(function (rec) {
-          if (rec && (!saved || rec.t >= saved)) return { data: rec.data, hits: rec.hits, time: rec.t, stale: true };
-          return r.json().then(function (data) { return { data: data, hits: hits == null ? null : +hits, time: saved || Date.now(), stale: true, unknownAge: !saved }; });
-        });
-      }
       return r.json().then(function (data) {
         var rec = { t: Date.now(), data: data, hits: hits == null ? null : +hits };
-        if (o.store !== false) KV.set(key, rec);
+        KV.setCached(key, rec, rec.t).then(function () { if (++writes % 20 === 0) TW.trimCache(); });
         return { data: data, hits: rec.hits, time: rec.t, stale: false };
       });
     }).catch(function (err) {
@@ -110,9 +107,23 @@
       });
     });
   };
+  /* Keep the newest API_MAX cached responses; watched and saved-offline places are never dropped. */
+  TW.trimCache = function () {
+    return KV.get('pins').then(function (pins) {
+      TW._pins = {}; (pins || []).forEach(function (k) { TW._pins[k] = 1; });
+      return KV.trim(API_MAX, TW.pinned);
+    });
+  };
+  TW.pin = function (keys) {
+    return KV.get('pins').then(function (pins) {
+      pins = pins || [];
+      keys.forEach(function (k) { if (pins.indexOf(k) < 0) pins.push(k); });
+      return KV.set('pins', pins);
+    });
+  };
 
   /* ---------- router + history arrows ---------- */
-  var cur = 0, cleanup = null, current = null;
+  var cur = 0, cleanup = null;
   function maxIdx() { try { return +(sessionStorage.getItem('tw.max') || 0); } catch (e) { return cur; } }
   function setMax(v) { try { sessionStorage.setItem('tw.max', String(v)); } catch (e) { /* noop */ } }
   TW.parseHash = function () {
@@ -120,7 +131,9 @@
     var path = (q >= 0 ? h.slice(0, q) : h).replace(/^\/+|\/+$/g, '') || 'live';
     var params = {};
     if (q >= 0) h.slice(q + 1).split('&').forEach(function (kv) {
-      if (!kv) return; var p = kv.split('='); params[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || '');
+      if (!kv) return;
+      var p = kv.split('=');
+      try { params[decodeURIComponent(p[0])] = decodeURIComponent(p.slice(1).join('=')); } catch (e) { /* malformed %-escape: ignore */ }
     });
     return { name: path.split('/')[0], params: params };
   };
@@ -143,7 +156,6 @@
     var r = TW.parseHash(), view = TW.views[r.name] || TW.views.live;
     if (cleanup) { try { cleanup(); } catch (e) { /* noop */ } cleanup = null; }
     TW.$$('#modalRoot .modal-bg:not([data-persist])').forEach(function (m) { m._close(); });
-    current = r.name;
     TW.$$('[data-route]').forEach(function (a) {
       var on = a.getAttribute('data-route') === r.name || (a.getAttribute('data-route') === 'more' && /^(watch|learn|about|install|more)$/.test(r.name));
       a.classList.toggle('active', on);
@@ -159,7 +171,6 @@
     window.scrollTo(0, 0);
     updateArrows();
   }
-  TW.current = function () { return current; };
   function onNav() {
     var st = history.state;
     if (st && typeof st.idx === 'number') cur = st.idx;
@@ -184,15 +195,20 @@
 
   /* ---------- theme ---------- */
   TW.initTheme = function () {
-    var t = TW.pref.get('theme', null);
-    if (!t) t = (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', t);
-    TW.$('#themeBtn').addEventListener('click', function () {
-      t = t === 'dark' ? 'light' : 'dark';
+    /* js/theme.js already applied the theme before first paint; this wires the toggle. */
+    function apply(t, save) {
       document.documentElement.setAttribute('data-theme', t);
-      TW.pref.set('theme', t);
       var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === 'dark' ? '#120c2c' : '#ffffff';
+      if (save) TW.pref.set('theme', t);
+    }
+    TW.$('#themeBtn').addEventListener('click', function () {
+      apply(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark', true);
+      TW.toast('Theme changed — maps use the matching style when you open the next page.');
     });
+    if (window.matchMedia) {
+      var mq = matchMedia('(prefers-color-scheme: light)'), follow = function (e) { if (!TW.pref.get('theme', null)) apply(e.matches ? 'light' : 'dark', false); };
+      if (mq.addEventListener) mq.addEventListener('change', follow); else if (mq.addListener) mq.addListener(follow);
+    }
   };
 
   /* ---------- connectivity ---------- */
@@ -246,38 +262,52 @@
   };
 
   /* ---------- service worker + update popups ---------- */
-  var swReg = null;
+  var swReg = null, userUpdate = false;
+  function notesHtml(rel) {
+    return rel && rel.notes ? '<ul>' + rel.notes.map(function (n) { return '<li>' + TW.esc(n) + '</li>'; }).join('') + '</ul>' : '';
+  }
+  /* Ask the waiting (new) service worker which release it carries — works offline, no extra request. */
+  function releaseOf(worker) {
+    return new Promise(function (res) {
+      if (!worker || typeof MessageChannel === 'undefined') return res(null);
+      var ch = new MessageChannel(), done = setTimeout(function () { res(null); }, 2000);
+      ch.port1.onmessage = function (e) { clearTimeout(done); res(e.data || null); };
+      worker.postMessage({ type: 'GET_RELEASE' }, [ch.port2]);
+    });
+  }
   function showUpdateModal(worker) {
     if (TW._updShown) return; TW._updShown = true;
-    TW.fetchT('version.json?t=' + Date.now(), 8000, { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }).then(function (v) {
-      var notes = v && v.notes ? '<ul>' + v.notes.map(function (n) { return '<li>' + TW.esc(n) + '</li>'; }).join('') + '</ul>' : '';
-      var m = TW.modal('<div class="update-badge">● Update available' + (v && v.version ? ' — v' + TW.esc(v.version) : '') + '</div>' +
-        '<h2>A new version of TerraWaltz is ready</h2><p class="muted">Update now to get the latest features and fixes. Your saved places and offline data are kept.</p>' + notes +
+    releaseOf(worker).then(function (rel) {
+      var m = TW.modal('<div class="update-badge">● Update available' + (rel ? ' — v' + TW.esc(rel.version) : '') + '</div>' +
+        '<h2>A new version of TerraWaltz is ready</h2><p class="muted">Update now to get the latest features and fixes. Your saved places and offline data are kept.</p>' + notesHtml(rel) +
         '<div class="btn-row" style="margin-top:12px"><button class="btn btn-lime" id="doUpdate">Update now</button><button class="btn btn-ghost" data-close>Later</button></div>',
         { persist: true, onClose: function () { TW._updShown = false; } });
       TW.$('#doUpdate', m.el).addEventListener('click', function () {
-        TW.pref.set('justUpdated', v && v.version ? v.version : true);
-        if (worker) worker.postMessage({ type: 'SKIP_WAITING' }); else location.reload();
+        userUpdate = true;
+        TW.pref.set('justUpdated', true);
+        worker.postMessage({ type: 'SKIP_WAITING' });
       });
     });
   }
   TW.initSW = function () {
-    var shown = TW.pref.get('justUpdated', null);
-    if (shown) {
+    if (TW.pref.get('justUpdated', null)) {
       TW.pref.set('justUpdated', null);
-      TW.fetchT('version.json?t=' + Date.now(), 8000, { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }).then(function (v) {
-        TW.modal('<div class="update-badge">✓ Updated</div><h2>TerraWaltz ' + TW.esc(v && v.version ? 'v' + v.version : 'is up to date') + '</h2>' +
-          (v && v.notes ? '<p class="muted">What\'s new:</p><ul>' + v.notes.map(function (n) { return '<li>' + TW.esc(n) + '</li>'; }).join('') + '</ul>' : '') +
-          '<div class="btn-row"><button class="btn btn-primary" data-close>Great!</button></div>', { persist: true });
-      });
+      TW.modal('<div class="update-badge">✓ Updated</div><h2>TerraWaltz v' + TW.esc(TW.version) + '</h2><p class="muted">What\'s new:</p>' + notesHtml(TW.release) +
+        '<div class="btn-row"><button class="btn btn-primary" data-close>Great!</button></div>', { persist: true });
     }
     if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
-    var reloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', function () { if (reloading) return; reloading = true; location.reload(); });
+    var hadController = !!navigator.serviceWorker.controller, reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      /* first install also fires this (clients.claim) — only an actual update should reload */
+      if (!hadController || reloading) { hadController = true; return; }
+      if (userUpdate) { reloading = true; location.reload(); return; }
+      TW.modal('<h2>TerraWaltz was updated</h2><p class="muted">It was updated in another window. Reload to use the new version.</p><div class="btn-row"><button class="btn btn-lime" id="doReload">Reload</button><button class="btn btn-ghost" data-close>Later</button></div>', { persist: true })
+        .el.querySelector('#doReload').addEventListener('click', function () { TW.pref.set('justUpdated', true); location.reload(); });
+    });
     navigator.serviceWorker.addEventListener('message', function (e) {
       if (e.data && e.data.type === 'NEW_PASSES' && TW.onBackgroundData) TW.onBackgroundData(e.data);
     });
-    navigator.serviceWorker.register('sw.js').then(function (reg) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
       swReg = reg;
       if (reg.waiting && navigator.serviceWorker.controller) showUpdateModal(reg.waiting);
       reg.addEventListener('updatefound', function () {
@@ -292,7 +322,7 @@
       TW.registerPeriodic();
     }).catch(function () { /* SW unsupported here */ });
   };
-  /* Ask the browser to wake the app in the background to pull fresh NISAR passes (installed Chromium PWAs). */
+  /* Ask the browser to wake the app in the background to pull fresh NISAR passes (installed Chromium apps). */
   TW.registerPeriodic = function () {
     if (!swReg || !swReg.periodicSync) return Promise.resolve(false);
     return (navigator.permissions ? navigator.permissions.query({ name: 'periodic-background-sync' }) : Promise.resolve({ state: 'granted' }))
@@ -301,8 +331,10 @@
         return swReg.periodicSync.register('nisar-refresh', { minInterval: 6 * 60 * 60 * 1000 }).then(function () { return true; });
       }).catch(function () { return false; });
   };
-  TW.swReg = function () { return swReg; };
-  TW.swMessage = function (msg) {
-    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage(msg);
+  /* Resolves with the active registration (or null), waiting briefly while it starts up. */
+  TW.getReg = function () {
+    if (!('serviceWorker' in navigator) || location.protocol === 'file:') return Promise.resolve(null);
+    return Promise.race([navigator.serviceWorker.ready, new Promise(function (r) { setTimeout(function () { r(swReg); }, 3000); })]);
   };
+  TW.swReg = function () { return swReg; };
 })(window);

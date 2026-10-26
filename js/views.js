@@ -61,7 +61,7 @@
   function prodTag(gr) { return '<span class="tag ' + (gr.urgent ? 'UR' : gr.product) + '">' + (gr.urgent ? 'UR·' : '') + esc(gr.product) + '</span>'; }
   TW.prodTag = prodTag;
   function thumbHtml(gr) {
-    return gr.thumb ? '<img loading="lazy" decoding="async" alt="" src="' + esc(gr.thumb) + '">' : '<span class="faint small">—</span>';
+    return gr.thumb ? '<img loading="lazy" decoding="async" crossorigin="anonymous" alt="" src="' + esc(gr.thumb) + '">' : '<span class="faint small">—</span>';
   }
   TW.thumbHtml = thumbHtml;
   function granuleLine(gr) {
@@ -134,7 +134,7 @@
       '<div class="chips" id="prodChips">' + TW.PRODUCT_KEYS.map(function (k) { return '<button class="chip" aria-pressed="' + (prods.indexOf(k) >= 0) + '" data-p="' + k + '"><span class="sw" style="--c:' + TW.PRODUCTS[k].color + '"></span>' + k + '</button>'; }).join('') +
       '<button class="btn btn-sm" id="refresh" title="Refresh now">↻ Refresh</button></div></div><div id="liveMap" class="map"></div></div>' +
       '<div class="card tight"><h2 style="margin:4px 4px 10px">Latest passes <span class="badge" id="liveCount"></span></h2><div class="list" id="liveList"><div class="skel" style="height:64px"></div><div class="skel" style="height:64px"></div><div class="skel" style="height:64px"></div></div></div></div>' +
-      '<div class="grid g2" style="margin-top:14px"><div class="card"><h2>NISAR activity · last 14 days</h2><p class="small muted">Granules published per day (GCOV + GUNW + GOFF), counted live from NASA\'s Common Metadata Repository.</p><div class="bars" id="bars"></div><div class="bars-l" id="barsL"></div></div>' +
+      '<div class="grid g2" style="margin-top:14px"><div class="card"><h2>NISAR activity · last 14 days</h2><p class="small muted">GCOV + GUNW + GOFF granules by acquisition date (UTC), counted live from NASA\'s Common Metadata Repository. The most recent days keep filling in for ≈2 days while NASA processes new passes.</p><div class="bars" id="bars"></div><div class="bars-l" id="barsL"></div></div>' +
       '<div class="card"><h2>What each NISAR product reveals</h2>' + TW.PRODUCT_KEYS.map(function (k) { return '<p class="small"><span class="tag ' + k + '">' + k + '</span> ' + esc(TW.PRODUCTS[k].what) + '</p>'; }).join('') + '</div></div>';
 
     map = TW.makeMap($('#liveMap', page), { center: [20, 0], zoom: 2 });
@@ -146,7 +146,7 @@
     function popupHtml(gr) {
       return '<div style="min-width:200px">' + prodTag(gr) + ' <b>' + esc(gr.dir) + '</b> · track ' + esc(gr.track) + ' · frame ' + esc(gr.frame) +
         '<div class="small muted" style="margin:4px 0">' + granuleLine(gr) + '</div>' +
-        (gr.thumb ? '<img src="' + esc(gr.thumb) + '" alt="" style="width:100px;height:100px;object-fit:contain;background:#0a0820;border-radius:8px">' : '') +
+        (gr.thumb ? '<img crossorigin="anonymous" src="' + esc(gr.thumb) + '" alt="" style="width:100px;height:100px;object-fit:contain;background:#0a0820;border-radius:8px">' : '') +
         '<div class="btn-row" style="margin-top:6px"><button class="btn btn-sm btn-lime" data-ov="' + esc(gr.id) + '">Show radar image</button>' +
         '<a class="btn btn-sm" href="' + TW.buildHash('explore', { lat: gr.center[0].toFixed(4), lon: gr.center[1].toFixed(4) }) + '">Explore here</a></div></div>';
     }
@@ -197,15 +197,15 @@
         $('#liveBanner', page).innerHTML = staleBanner(r);
         var newest = data[0];
         lastLoad = Date.now();
-        $('#liveTime', page).textContent = (r.stale ? (r.unknownAge ? 'Offline · showing saved data' : 'Offline · saved ' + TW.ago(r.time)) : 'Live · updated just now') + (newest ? ' · newest pass acquired ' + TW.ago(newest.start) : '');
+        $('#liveTime', page).textContent = (r.stale ? 'Offline · saved ' + TW.ago(r.time) : 'Live · updated ' + TW.fmtDT(r.time).slice(-9)) + (newest ? ' · newest pass acquired ' + TW.ago(newest.start) : '');
       }).catch(function () {
         $('#liveTime', page).textContent = 'Could not reach NASA right now — will retry.';
         $('#liveList', page).innerHTML = '<div class="empty">NASA CMR is unreachable and nothing is saved yet. Check your connection.</div>';
       });
       TW.PRODUCT_KEYS.forEach(function (k) {
-        TW.count([k], null, null, 'hits:' + k).then(function (n) { var e = $('[data-hit="' + k + '"]', page); if (e) e.textContent = TW.num(n); }).catch(function () { var e = $('[data-hit="' + k + '"]', page); if (e) e.textContent = '—'; });
+        TW.count([k], null, null, 'hits:' + k).then(function (c) { var e = $('[data-hit="' + k + '"]', page); if (e) e.textContent = TW.num(c.n); }).catch(function () { var e = $('[data-hit="' + k + '"]', page); if (e) e.textContent = '—'; });
         var since = new Date(Date.now() - 3 * 864e5); since.setUTCMinutes(0, 0, 0);
-        TW.count([k], since, null, 'h72:' + k).then(function (n) { var e = $('[data-24="' + k + '"]', page); if (e) e.textContent = '+' + TW.num(n) + ' acquired in the last 3 days'; }).catch(function () { /* keep label */ });
+        TW.count([k], since, null, 'h72:' + k).then(function (c) { var e = $('[data-24="' + k + '"]', page); if (e) e.textContent = 'in archive · +' + TW.num(c.n) + ' acquired in the last 3 days' + (c.stale ? ' (saved ' + TW.ago(c.time) + ')' : ''); }).catch(function () { /* keep label */ });
       });
       loadBars();
     }
@@ -214,7 +214,7 @@
       for (var i = 13; i >= 0; i--) days.push(new Date(today.getTime() - i * 864e5));
       Promise.all(days.map(function (d) {
         var key = 'day:' + d.toISOString().slice(0, 10);
-        return TW.count(['GCOV', 'GUNW', 'GOFF'], d, new Date(d.getTime() + 864e5 - 1000), key).catch(function () { return 0; });
+        return TW.count(['GCOV', 'GUNW', 'GOFF'], d, new Date(d.getTime() + 864e5 - 1000), key).then(function (c) { return c.n || 0; }).catch(function () { return 0; });
       })).then(function (counts) {
         var mx = Math.max.apply(null, counts.concat([1])), bars = $('#bars', page), lbl = $('#barsL', page);
         if (!bars) return;
@@ -285,14 +285,14 @@
       if (st && st.items.length > 1) revisit = Math.round(TW.days(st.items[0].start, st.items[st.items.length - 1].start) / (st.items.length - 1)) + '-day average revisit';
       panel.innerHTML = staleBanner(r) + '<h2>' + esc(here.n) + '</h2><div class="small muted">' + TW.fmtLL(here.lat, here.lon) + ' · ' + all.length + ' NISAR granules' +
         (all.length ? ' · ' + TW.fmtShort(all[all.length - 1].start) + ' → ' + TW.fmtShort(all[0].start) : '') + '</div>' +
-        '<div class="btn-row" style="margin:10px 0"><a class="btn btn-lime btn-sm" href="' + TW.buildHash('change', { lat: here.lat.toFixed(4), lon: here.lon.toFixed(4), name: here.n }) + '"' + (gcov.length < 2 ? ' aria-disabled="true"' : '') + '>◐ Measure change here</a><button class="btn btn-sm" id="watchBtn">★ Watch</button><button class="btn btn-sm" id="shareBtn">⤴ Share</button></div>' +
+        '<div class="btn-row" style="margin:10px 0">' + (gcov.length >= 2 ? '<a class="btn btn-lime btn-sm" href="' + TW.buildHash('change', { lat: here.lat.toFixed(4), lon: here.lon.toFixed(4), name: here.n }) + '">◐ Measure change here</a>' : '<button class="btn btn-sm" disabled title="Needs at least two backscatter passes here">◐ Measure change (needs 2 passes)</button>') + '<button class="btn btn-sm" id="watchBtn">★ Watch</button><button class="btn btn-sm" id="shareBtn">⤴ Share</button></div>' +
         TW.nextPassesHtml(passes, latency) +
         (all.length ? '' : '<div class="empty">NISAR has not published data over this exact point yet. It maps nearly all land and ice every 12 days — try a nearby spot or a suggested place.</div>') +
         '<div class="chips" style="margin-bottom:8px">' + TW.PRODUCT_KEYS.map(function (k) { return '<button class="chip" data-prod="' + k + '" aria-pressed="' + (k === prod) + '"' + (counts[k] ? '' : ' disabled') + '><span class="sw" style="--c:' + TW.PRODUCTS[k].color + '"></span>' + k + ' <b>' + counts[k] + '</b></button>'; }).join('') + '</div>' +
         (stacks.length ? '<div class="small muted">' + esc(TW.PRODUCTS[prod].what) + '</div><div class="small" style="margin:8px 0 4px">Viewing geometry (track · direction · frame):</div><div class="stack-tabs">' + stacks.map(function (s) {
           return '<button class="chip" data-stack="' + esc(s.key) + '" aria-pressed="' + (s.key === stackKey) + '">T' + esc(s.track) + ' ' + esc(s.dir.slice(0, 4)) + '. F' + esc(s.frame) + ' <b>' + s.items.length + '</b></button>';
         }).join('') + '</div><div class="small faint">' + esc(revisit) + ' · <button class="btn btn-sm btn-ghost" data-script>⬇ Script: download all ' + st.items.length + ' in this geometry</button></div><div class="timeline" id="tl">' + st.items.slice().reverse().map(function (gr) {
-          return '<button class="tl" data-g="' + esc(gr.id) + '">' + (gr.thumb ? '<img loading="lazy" alt="" src="' + esc(gr.thumb) + '">' : '<div style="height:80px"></div>') + '<div class="ab">' + (gr.ref ? TW.fmtShort(gr.sec) : TW.fmtShort(gr.start)) + '</div>' + (gr.ref ? '<div>' + TW.days(gr.ref, gr.sec) + '-day pair</div>' : '') + '</button>';
+          return '<button class="tl" data-g="' + esc(gr.id) + '">' + (gr.thumb ? '<img loading="lazy" crossorigin="anonymous" alt="" src="' + esc(gr.thumb) + '">' : '<div style="height:80px"></div>') + '<div class="ab">' + (gr.ref ? TW.fmtShort(gr.sec) : TW.fmtShort(gr.start)) + '</div>' + (gr.ref ? '<div>' + TW.days(gr.ref, gr.sec) + '-day pair</div>' : '') + '</button>';
         }).join('') + '</div><div id="detail"></div>' : '');
       $('#watchBtn', panel).addEventListener('click', function () { TW.watch.add(here); });
       $('#shareBtn', panel).addEventListener('click', function () { share(here.n, location.href); });
@@ -311,6 +311,7 @@
         '<div class="btn-row" style="margin-top:8px">' + (gr.h5 ? '<a class="btn btn-sm" data-h5 href="' + esc(gr.h5) + '" target="_blank" rel="noopener">⬇ HDF5 data</a>' : '') + (gr.qa ? '<a class="btn btn-sm" href="' + esc(gr.qa) + '" target="_blank" rel="noopener">QA report</a>' : '') + '<button class="btn btn-sm btn-ghost" type="button" data-edl>How to get full data?</button></div>' +
         '<div class="tiny faint mono" style="margin-top:6px">' + esc(gr.title) + '</div></div>';
       if (overlay) overlay.remove();
+      if (optical) { map.removeLayer(optical); optical = null; }
       TW.showOverlay(map, gr, 0.85).then(function (h) { overlay = h; return h.ready; }).then(function (h) {
         var s = $('#ovs', panel); if (s) s.textContent = 'Radar image placed on the map (georeferenced from the NISAR footprint).';
         if (h.bounds && !map.getBounds().contains(L.latLng(here.lat, here.lon))) map.fitBounds(h.bounds);
@@ -325,10 +326,16 @@
         }
       });
     }
-    if (params.lat && params.lon) setPoint(+params.lat, +params.lon, params.name);
+    var ll0 = TW.validLL(params.lat, params.lon);
+    if (ll0) setPoint(ll0.lat, ll0.lon, params.name);
     return function () { if (overlay) overlay.remove(); map.remove(); };
   } };
 
+  /* Parse lat/lon from URL parameters; null unless both are valid coordinates. */
+  TW.validLL = function (lat, lon) {
+    lat = parseFloat(lat); lon = parseFloat(lon);
+    return isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat: lat, lon: lon } : null;
+  };
   function share(title, url) {
     if (navigator.share) navigator.share({ title: 'TerraWaltz — ' + title, url: url }).catch(function () { /* cancelled */ });
     else if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { TW.toast('Link copied to clipboard'); });
@@ -371,25 +378,27 @@
 
   /* ================= CHANGE LAB ================= */
   TW.views.change = { title: 'Change Lab', render: function (page, params) {
-    var state = { lat: params.lat ? +params.lat : null, lon: params.lon ? +params.lon : null, name: params.name || '', km: +(params.km || 24), stack: params.stack || null, a: params.a || null, b: params.b || null, thr: 18, rad: 2, mode: 'swipe', auto: true, far: '99', norm: true, base: params.base === 'median' ? 'median' : 'single' };
+    var KMS = [6, 12, 24, 48, 96], MODES = ['swipe', 'side', 'flicker', 'change'], ll = TW.validLL(params.lat, params.lon);
+    var state = { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, name: params.name || '', km: KMS.indexOf(+params.km) >= 0 ? +params.km : 24, stack: params.stack || null, a: params.a || null, b: params.b || null,
+      thr: 18, rad: 2, mode: MODES.indexOf(params.mode) >= 0 ? params.mode : 'swipe', auto: true, far: '99', norm: true, base: params.base === 'median' ? 'median' : 'single' };
     var N = 288, list = [], stacks = [], defo = [], SA = null, SB = null, res = null, baseInfo = null, flick = null, anim = null, alive = true;
     page.innerHTML = '<div class="page-head"><div><div class="kicker">Change Lab</div><h1>Measure surface change between two NISAR passes</h1><p>Pick two dates from the same orbit geometry. TerraWaltz downloads both radar images from NASA, aligns them on a common grid in your browser, filters speckle and maps where the ground got brighter or darker to radar.</p></div></div><div id="lab"></div>';
     var lab = $('#lab', page), lastR = null;
-      TW.on(lab, 'click', '[data-stack]', function (e, t) { state.stack = t.getAttribute('data-stack'); state.a = state.b = null; build(lastR); });
-      TW.on(lab, 'click', '[data-g]', function (e, t) {
-        var id = t.getAttribute('data-g');
-        if (lab._next === 'b') { if (id === state.a) return; state.b = id; lab._next = 'a'; } else { if (id === state.b) return; state.a = id; lab._next = 'b'; }
-        orderAB(); markTL(); setURL(); compute();
-      });
-      TW.on(lab, 'click', '[data-q]', function (e, t) {
-        var its = stack().items, q = t.getAttribute('data-q'), ids = its.map(function (x) { return x.id; }), bi = ids.indexOf(state.b);
-        if (q === 'prev') state.a = ids[Math.max(0, bi - 1)];
-        if (q === 'first') state.a = ids[0];
-        if (q === 'month') { var tb = new Date(its[bi].start).getTime(), best = 0, bd = 1e15; its.forEach(function (x, i) { var d = Math.abs(tb - new Date(x.start).getTime() - 30 * 864e5); if (i < bi && d < bd) { bd = d; best = i; } }); state.a = ids[best]; }
-        if (state.a === state.b) state.a = ids[Math.max(0, bi - 1)];
-        markTL(); setURL(); compute();
-      });
-      TW.on(lab, 'click', '[data-mode]', function (e, t) { state.mode = t.getAttribute('data-mode'); TW.$$('[data-mode]', lab).forEach(function (b) { b.setAttribute('aria-pressed', b === t); }); paint(); });
+    TW.on(lab, 'click', '[data-stack]', function (e, t) { state.stack = t.getAttribute('data-stack'); state.a = state.b = null; build(lastR); });
+    TW.on(lab, 'click', '[data-g]', function (e, t) {
+      var id = t.getAttribute('data-g');
+      if (lab._next === 'b') { if (id === state.a) return; state.b = id; lab._next = 'a'; } else { if (id === state.b) return; state.a = id; lab._next = 'b'; }
+      orderAB(); markTL(); setURL(); compute();
+    });
+    TW.on(lab, 'click', '[data-q]', function (e, t) {
+      var its = stack().items, q = t.getAttribute('data-q'), ids = its.map(function (x) { return x.id; }), bi = ids.indexOf(state.b);
+      if (q === 'prev') state.a = ids[Math.max(0, bi - 1)];
+      if (q === 'first') state.a = ids[0];
+      if (q === 'month') { var tb = new Date(its[bi].start).getTime(), best = 0, bd = 1e15; its.forEach(function (x, i) { var d = Math.abs(tb - new Date(x.start).getTime() - 30 * 864e5); if (i < bi && d < bd) { bd = d; best = i; } }); state.a = ids[best]; }
+      if (state.a === state.b) state.a = ids[Math.max(0, bi - 1)];
+      markTL(); setURL(); compute();
+    });
+    TW.on(lab, 'click', '[data-mode]', function (e, t) { state.mode = t.getAttribute('data-mode'); TW.$$('[data-mode]', lab).forEach(function (b) { b.setAttribute('aria-pressed', b === t); }); setURL(); paint(); });
     function pickPlace() {
       lab.innerHTML = '';
       var c = TW.el('div', 'grid g2'); lab.appendChild(c);
@@ -397,7 +406,7 @@
       var info = TW.el('div', 'card'); info.innerHTML = '<h2>How it works</h2><ol class="small"><li><b>Same geometry:</b> only images from the same track, direction and frame are compared, so differences come from the ground, not the viewing angle.</li><li><b>Align:</b> each NISAR browse image is georeferenced from its footprint and resampled onto a common grid around your point.</li><li><b>De-speckle:</b> a moving-window average suppresses radar speckle.</li><li><b>Compare:</b> browse brightness is log-scaled backscatter, so a difference is a log-ratio — <span style="color:var(--up)">orange = brighter</span>, <span style="color:var(--down)">blue = darker</span>.</li><li><b>Interpret:</b> guidance explains what brightening or darkening usually means.</li></ol>';
       c.appendChild(info);
     }
-    function setURL() { TW.setParams({ lat: state.lat.toFixed(4), lon: state.lon.toFixed(4), name: state.name, km: state.km, stack: state.stack, a: state.a, b: state.b }); }
+    function setURL() { TW.setParams({ lat: state.lat.toFixed(4), lon: state.lon.toFixed(4), name: state.name, km: state.km, stack: state.stack, a: state.a, b: state.b, mode: state.mode !== 'swipe' ? state.mode : null, base: state.base === 'median' ? 'median' : null }); }
     function start() {
       lab.innerHTML = '<div class="card"><span class="spinner"></span> Finding NISAR backscatter (GCOV) passes over ' + esc(state.name || TW.fmtLL(state.lat, state.lon)) + '…</div>';
       Promise.all([
@@ -431,8 +440,8 @@
         '<div class="btn-row"><button class="btn btn-sm" id="chgPlace">⌖ Change place</button><button class="btn btn-sm" id="chgWatch">★ Watch</button><button class="btn btn-sm" id="chgShare">⤴ Share</button></div></div>' +
         '<div class="stack-tabs">' + stacks.map(function (s) { return '<button class="chip" data-stack="' + esc(s.key) + '" aria-pressed="' + (s.key === state.stack) + '">T' + esc(s.track) + ' ' + esc(s.dir) + ' F' + esc(s.frame) + ' <b>' + s.items.length + '</b></button>'; }).join('') + '</div>' +
         '<div class="small muted">Tap a date to set <b style="color:var(--down)">Before (A)</b>, tap again on another to set <b style="color:var(--up)">After (B)</b>. Quick picks: <button class="chip" data-q="prev">previous pass</button> <button class="chip" data-q="month">~1 month</button> <button class="chip" data-q="first">earliest</button></div>' +
-        '<div class="timeline" id="tlc">' + its.map(function (gr) { return '<button class="tl" data-g="' + esc(gr.id) + '">' + (gr.thumb ? '<img loading="lazy" alt="" src="' + esc(gr.thumb) + '">' : '') + '<div class="ab">' + TW.fmtShort(gr.start) + '</div><div class="lab"></div></button>'; }).join('') + '</div>' +
-        '<div class="btn-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px">Area <select class="input" id="km" style="width:auto">' + [6, 12, 24, 48, 96].map(function (k) { return '<option value="' + k + '"' + (k === state.km ? ' selected' : '') + '>' + k + ' × ' + k + ' km</option>'; }).join('') + '</select></label>' +
+        '<div class="timeline" id="tlc">' + its.map(function (gr) { return '<button class="tl" data-g="' + esc(gr.id) + '">' + (gr.thumb ? '<img loading="lazy" crossorigin="anonymous" alt="" src="' + esc(gr.thumb) + '">' : '') + '<div class="ab">' + TW.fmtShort(gr.start) + '</div><div class="lab"></div></button>'; }).join('') + '</div>' +
+        '<div class="btn-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px">Area <select class="input" id="km" style="width:auto">' + KMS.map(function (k) { return '<option value="' + k + '"' + (k === state.km ? ' selected' : '') + '>' + k + ' × ' + k + ' km</option>'; }).join('') + '</select></label>' +
         '<div class="seg" role="group" aria-label="View mode">' + [['swipe', 'Swipe'], ['side', 'Side by side'], ['flicker', 'Flicker'], ['change', 'Change map']].map(function (m) { return '<button data-mode="' + m[0] + '" aria-pressed="' + (state.mode === m[0]) + '">' + m[1] + '</button>'; }).join('') + '</div></div></div>' +
         '<div class="split" style="margin-top:14px"><div class="card tight"><div class="progress" id="prog"><i></i></div><div id="viewers" class="cmp-wrap" style="margin-top:8px"></div><div id="vnote" class="small muted" style="margin-top:8px"></div></div>' +
         '<div class="grid"><div class="card" id="statsCard"><h2>Change summary</h2><div class="small muted">Loading images…</div></div></div></div>' +
@@ -469,7 +478,7 @@
       $('#statsCard', lab).innerHTML = '<h2>Change summary</h2><div class="small muted"><span class="spinner"></span> Downloading radar images from NASA and aligning them…</div>';
       prog(0.1);
       /* "before" is either one date or the per-pixel median of up to 4 passes ending at A (temporal baseline) */
-      var its = stack().items, ai = its.indexOf(A), befores = state.base === 'median' ? its.slice(Math.max(0, ai - 3), ai + 1) : [A];
+      var its = stack().items, iA = its.indexOf(A), befores = state.base === 'median' ? its.slice(Math.max(0, iA - 3), iA + 1) : [A];
       var total = befores.length + 1, done = 0;
       function step(s) { done++; prog(0.1 + done / total * 0.85); return s; }
       Promise.all(befores.map(function (g2) { return sampleGr(g2, box).then(step).catch(function () { step(); return null; }); }).concat([sampleGr(B, box).then(step)])).then(function (s) {
@@ -513,6 +522,7 @@
         w.addEventListener('pointerdown', function (e) { drag = true; if (w.setPointerCapture) w.setPointerCapture(e.pointerId); mv(e); });
         w.addEventListener('pointermove', mv);
         w.addEventListener('pointerup', function () { drag = false; });
+        w.addEventListener('pointercancel', function () { drag = false; });
         w.addEventListener('keydown', function (e) { if (e.key === 'ArrowLeft') setPos(pos - 5); if (e.key === 'ArrowRight') setPos(pos + 5); });
         setPos(50); v.appendChild(w);
         note.textContent = 'Drag the handle (or use ← →) to wipe between before (left) and after (right).';
@@ -539,7 +549,7 @@
       var hb = Math.round(res.thr / res.bw);
       c.innerHTML = '<h2>Change summary</h2><div class="small muted">' + (baseInfo ? 'Baseline: ' + esc(baseInfo) : TW.fmtDate(A.start)) + ' → ' + TW.fmtDate(B.start) + ' · ' + TW.days(A.start, B.start) + ' days · ' + state.km + ' km box</div>' +
         '<p style="margin-top:8px">' + verdict + '.' + (state.auto ? ' <span class="small muted">Only changes beyond ' + state.far + '% statistical confidence are counted.</span>' : '') + '</p>' +
-        '<div class="grid g3" style="grid-template-columns:repeat(3,1fr)"><div class="stat" style="--c:var(--up)"><div class="v">' + up.toFixed(1) + '%</div><div class="l">brighter</div></div><div class="stat" style="--c:var(--down)"><div class="v">' + dn.toFixed(1) + '%</div><div class="l">darker</div></div><div class="stat"><div class="v">' + (res.mean >= 0 ? '+' : '') + res.mean.toFixed(1) + '</div><div class="l">mean Δ</div></div></div>' +
+        '<div class="grid g3" style="grid-template-columns:repeat(3,1fr)"><div class="stat" style="--c:var(--up)"><div class="v">' + up.toFixed(1) + '%</div><div class="l">brighter</div></div><div class="stat" style="--c:var(--down)"><div class="v">' + dn.toFixed(1) + '%</div><div class="l">darker</div></div><div class="stat"><div class="v">' + (res.mean >= 0 ? '+' : '') + res.mean.toFixed(1) + '</div><div class="l">mean Δ (DN)</div></div></div>' +
         (expect ? '<p class="tiny faint" style="margin:6px 0 0">With no real change, ≈' + expect + '% of pixels would cross the threshold by chance — values well above that are real change.</p>' : '') +
         '<div class="field" style="margin-top:10px">Threshold<div class="seg" role="group"><button data-th="auto" aria-pressed="' + state.auto + '">Auto · statistical</button><button data-th="manual" aria-pressed="' + !state.auto + '">Manual</button></div></div>' +
         (state.auto ? '<label class="field">Confidence <select class="input" id="far">' + ['90', '95', '99', '99.9'].map(function (f) { return '<option value="' + f + '"' + (f === state.far ? ' selected' : '') + '>' + f + '%</option>'; }).join('') + '</select></label>'
@@ -556,7 +566,7 @@
         '<p class="tiny faint" style="margin-top:8px">Fast in-browser analysis of NISAR browse imagery: normalised between dates and thresholded statistically. For calibrated γ⁰ in decibels at full resolution, use the 🧪 Calibrated dB kit.</p>';
       var redo = function () { res = detect(); paint(); stats(); };
       TW.$$('[data-th]', c).forEach(function (b) { b.addEventListener('click', function () { state.auto = b.getAttribute('data-th') === 'auto'; if (!state.auto) state.thr = Math.round(res.thr); redo(); }); });
-      TW.$$('[data-base]', c).forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-base'); if (v !== state.base) { state.base = v; compute(); } }); });
+      TW.$$('[data-base]', c).forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-base'); if (v !== state.base) { state.base = v; setURL(); compute(); } }); });
       if ($('#far', c)) $('#far', c).addEventListener('change', function (e) { state.far = e.target.value; redo(); });
       if ($('#thr', c)) $('#thr', c).addEventListener('input', TW.debounce(function (e) { state.thr = +e.target.value; redo(); }, 120));
       $('#rad', c).addEventListener('input', TW.debounce(function (e) { state.rad = +e.target.value; redo(); }, 120));
@@ -576,9 +586,10 @@
       var cc = document.createElement('canvas'); TW.paintChange(cc, res, N, res.thr, SB.rgba);
       [canvasFor(SA), canvasFor(SB), cc].forEach(function (cv, i) { x.drawImage(cv, pad + i * (N + pad), top); });
       x.fillStyle = '#ecebff'; x.font = 'bold 16px system-ui, sans-serif';
-      x.fillText('TerraWaltz · NISAR change at ' + (state.name || TW.fmtLL(state.lat, state.lon)), pad, 26);
+      var title = 'TerraWaltz · NISAR change at ' + (state.name || TW.fmtLL(state.lat, state.lon));
+      x.fillText(title.length > 90 ? title.slice(0, 89) + '…' : title, pad, 26);
       x.font = '13px system-ui, sans-serif';
-      ['A ' + TW.fmtDate(A.start), 'B ' + TW.fmtDate(B.start), 'Change: orange brighter / blue darker'].forEach(function (t, i) { x.fillText(t, pad + i * (N + pad), top + N + 22); });
+      [baseInfo ? 'A: ' + baseInfo : 'A ' + TW.fmtDate(A.start), 'B ' + TW.fmtDate(B.start), 'Change: orange brighter / blue darker'].forEach(function (t, i) { x.fillText(t, pad + i * (N + pad), top + N + 22); });
       c.toBlob(function (b) { var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'terrawaltz-change-' + A.start.slice(0, 10) + '_' + B.start.slice(0, 10) + '.png'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000); });
     }
     function timelapse() {
@@ -651,6 +662,19 @@
       }).join('');
     }
     function shown() { return events.filter(function (e) { return cat === 'all' || e.cat === cat; }); }
+    var selId = null;
+    function badge(id) {
+      var c = cov[id];
+      return c ? '<span class="badge' + (c.after ? ' hot' : '') + '">NISAR: ' + c.before + ' before / ' + c.after + ' after</span>' : '';
+    }
+    /* Coverage results arrive one by one: patch the row's badge instead of rebuilding the list,
+       so scroll position and the current selection survive. */
+    function updateBadge(id) {
+      TW.$$('#evList [data-e]', page).forEach(function (row) {
+        if (row.getAttribute('data-e') !== id) return;
+        var b = row.querySelector('.cov'); if (b) b.innerHTML = badge(id) ? ' · ' + badge(id) : '';
+      });
+    }
     function draw() {
       layer.clearLayers();
       var s = shown();
@@ -660,7 +684,7 @@
       });
       $('#evList', page).innerHTML = s.length ? s.map(function (e) {
         var c = cov[e.id];
-        return '<button class="item" data-e="' + esc(e.id) + '"><div class="ev-cat">' + (TW.EVENT_ICONS[e.cat] || '•') + '</div><div class="meta"><div class="t">' + esc(e.title) + '</div><div class="d">' + esc(e.src) + ' · ' + TW.fmtDate(e.date) + (c ? ' · <span class="badge' + (c.after ? ' hot' : '') + '">NISAR: ' + c.before + ' before / ' + c.after + ' after</span>' : '') + '</div></div></button>';
+        return '<button class="item' + (e.id === selId ? ' sel' : '') + '" data-e="' + esc(e.id) + '"><div class="ev-cat">' + (TW.EVENT_ICONS[e.cat] || '•') + '</div><div class="meta"><div class="t">' + esc(e.title) + '</div><div class="d">' + esc(e.src) + ' · ' + TW.fmtDate(e.date) + '<span class="cov">' + (c ? ' · ' + badge(e.id) : '') + '</span></div></div></button>';
       }).join('') : '<div class="empty">No events in this category.</div>';
     }
     TW.on($('#cats', page), 'click', '[data-c]', function (e, t) { cat = t.getAttribute('data-c'); catsUI(); draw(); });
@@ -682,13 +706,15 @@
     }
     function detail(e) {
       if (!e) return;
+      selId = e.id;
       TW.$$('#evList .item', page).forEach(function (x) { x.classList.toggle('sel', x.getAttribute('data-e') === e.id); });
       map.flyTo([e.lat, e.lon], 6, { duration: 0.8 });
       var box = $('#evDetail', page);
       box.innerHTML = '<div class="card"><h2>' + (TW.EVENT_ICONS[e.cat] || '') + ' ' + esc(e.title) + '</h2><div class="small muted">' + esc(e.catTitle) + ' · ' + esc(e.src) + ' · ' + TW.fmtDT(e.date) + ' · ' + TW.fmtLL(e.lat, e.lon) + (e.link ? ' · <a href="' + esc(e.link) + '" target="_blank" rel="noopener">source</a>' : '') + '</div><div id="covOut" style="margin-top:10px"><span class="spinner"></span> Checking NISAR passes around the event…</div></div>';
       if (box.scrollIntoView && window.innerWidth < 980) box.scrollIntoView({ behavior: 'smooth' });
       (cov[e.id] ? Promise.resolve(cov[e.id]) : coverage(e)).then(function (c) {
-        draw();
+        updateBadge(e.id);
+        if (selId !== e.id) return;
         var o = $('#covOut', page); if (!o) return;
         o.innerHTML = '<div class="grid g3"><div class="stat"><div class="v">' + c.before + '</div><div class="l">backscatter passes before</div></div><div class="stat" style="--c:var(--lime)"><div class="v">' + c.after + '</div><div class="l">passes after</div></div><div class="stat" style="--c:var(--gunw)"><div class="v">' + c.co.length + '</div><div class="l">interferograms spanning event</div></div></div>' +
           (c.pair ? '<div class="banner info" style="margin-top:12px">Best before/after pair: <b>' + TW.fmtDate(c.pair.a.start) + '</b> → <b>' + TW.fmtDate(c.pair.b.start) + '</b> (track ' + esc(c.pair.a.track) + ', ' + esc(c.pair.a.dir) + ').</div><a class="btn btn-lime" href="' + TW.buildHash('change', { lat: e.lat.toFixed(4), lon: e.lon.toFixed(4), name: e.title.slice(0, 80), a: c.pair.a.id, b: c.pair.b.id, km: 24 }) + '">◐ See the change in Change Lab</a> ' :
@@ -701,7 +727,7 @@
     TW.fetchEvents().then(function (r) {
       if (!alive) return;
       events = r.list;
-      if (r.stale) $('#evBanner', page).innerHTML = staleBanner({ stale: true, time: Date.now() });
+      if (r.stale) $('#evBanner', page).innerHTML = staleBanner(r);
       if (r.err) $('#evBanner', page).innerHTML = '<div class="banner">Could not reach NASA EONET / USGS right now.</div>';
       catsUI(); draw();
       /* background coverage checks for the most recent events (gentle on NASA servers) */
@@ -709,7 +735,7 @@
       (function worker() {
         if (!alive || i >= q.length) return;
         var e = q[i++];
-        (cov[e.id] ? Promise.resolve() : coverage(e)).catch(function () { /* ignore */ }).then(function () { if (alive) { draw(); setTimeout(worker, 250); } });
+        (cov[e.id] ? Promise.resolve() : coverage(e)).catch(function () { /* ignore */ }).then(function () { if (alive) { updateBadge(e.id); setTimeout(worker, 250); } });
       })();
     });
     return function () { alive = false; map.remove(); };
@@ -728,7 +754,12 @@
         }).join('') : '<div class="empty" style="grid-column:1/-1">Nothing watched yet. Use <b>★ Watch</b> in Explore, Change Lab or Events.<br><br><a class="btn btn-primary" href="#/explore">Find a place</a></div>';
       });
     }
-    TW.on(page, 'click', '[data-del]', function (e, t) { TW.watch.list().then(function (w) { return TW.watch.save(w.filter(function (x) { return x.id !== t.getAttribute('data-del'); })); }).then(renderList); });
+    TW.on(page, 'click', '[data-del]', function (e, t) {
+      TW.watch.list().then(function (w) {
+        w = w.filter(function (x) { return x.id !== t.getAttribute('data-del'); });
+        return TW.watch.save(w).then(function () { TW.updateBadge(w); });
+      }).then(renderList);
+    });
     TW.on(page, 'click', '[data-open]', function (e, t) { TW.watch.list().then(function (w) { w.forEach(function (x) { if (x.id === t.getAttribute('data-open')) x.newCount = 0; }); TW.watch.save(w); TW.updateBadge(w); }); });
     TW.on(page, 'click', '[data-off]', function (e, t) {
       var id = t.getAttribute('data-off');
@@ -753,52 +784,67 @@
       });
     });
     function bg() {
-      var s = $('#bgState', page); if (!s) return;
-      var reg = TW.swReg(), parts = [];
-      parts.push(reg ? '✓ Offline engine active' : '• Offline engine not active (open via https)');
-      parts.push(reg && reg.periodicSync ? '✓ Background refresh supported' + (TW.isStandalone() ? '' : ' (install the app to activate)') : '• Background refresh not supported by this browser — refresh happens on open');
-      parts.push('Notification' in window ? 'Alerts: ' + Notification.permission : 'Alerts: not supported');
-      s.innerHTML = parts.map(esc).join('<br>');
+      TW.getReg().then(function (reg) {
+        var s = $('#bgState', page); if (!s) return;
+        var parts = [];
+        parts.push(reg && reg.active ? '✓ Offline engine active' : '• Offline engine not active here (it needs the https web address)');
+        parts.push(reg && reg.periodicSync ? '✓ Background refresh supported' + (TW.isStandalone() ? '' : ' (install the app to activate)') : '• Background refresh not supported by this browser — calendar alerts and refresh-on-open still work');
+        parts.push('Notification' in window ? 'Alerts: ' + Notification.permission : 'Alerts: not supported');
+        s.innerHTML = parts.map(esc).join('<br>');
+      });
     }
     renderList(); bg();
   } };
-  /* Compare the newest pass at each watched place with what we saw last time. */
+  /* Look for passes not seen before at each watched place (same logic as the background refresh: js/shared.js). */
   TW.checkWatch = function (verbose) {
     return TW.watch.list().then(function (w) {
       if (!w.length || !TW.online()) return w;
       var found = 0;
       return w.reduce(function (p, place) {
         return p.then(function () {
-          return TW.search({ products: ['GCOV', 'GUNW', 'GOFF', 'UR'], point: [place.lat, place.lon], limit: 60, key: 'watch:' + place.id }).then(function (r) {
-            var newest = r.granules[0]; if (!newest) return;
-            place.passes = TW.predictPasses(r.granules); place.latencyH = TW.latencyHours(r.granules);
-            if (place.lastSeen) { var n = r.granules.filter(function (x) { return x.start > place.lastSeen; }).length; if (n) { place.newCount = (place.newCount || 0) + n; found += n; } }
-            if (!place.lastSeen || newest.start > place.lastSeen) place.lastSeen = newest.start;
+          return TW.search({ products: TW.PRODUCT_KEYS, point: [place.lat, place.lon], limit: 60, key: 'watch:' + place.id }).then(function (r) {
+            if (!r.stale) found += TWS.checkPlace(place, r.granules);
           }).catch(function () { /* keep going */ });
         });
       }, Promise.resolve()).then(function () {
-        return TW.watch.save(w).then(function () {
-          TW.lastWatchCheck = Date.now(); TW.updateBadge(w);
-          if (verbose) TW.toast(found ? found + ' new NISAR pass' + (found > 1 ? 'es' : '') + ' over your places!' : 'Up to date — no new passes yet.');
-          else if (found) TW.toast('★ ' + found + ' new NISAR pass' + (found > 1 ? 'es' : '') + ' over your watched places');
-          return w;
+        /* re-read before saving so a place added or removed meanwhile is not overwritten */
+        return TW.watch.list().then(function (cur) {
+          var byId = {}; w.forEach(function (x) { byId[x.id] = x; });
+          var merged = cur.map(function (x) { return byId[x.id] || x; });
+          return TW.watch.save(merged).then(function () {
+            TW.lastWatchCheck = Date.now(); TW.updateBadge(merged);
+            if (verbose) TW.toast(found ? found + ' new NISAR pass' + (found > 1 ? 'es' : '') + ' over your places!' : 'Up to date — no new passes yet.');
+            else if (found) TW.toast('★ ' + found + ' new NISAR pass' + (found > 1 ? 'es' : '') + ' over your watched places');
+            return merged;
+          });
         });
       });
     });
   };
   /* Pull everything needed to revisit a place in airplane mode: query results, thumbnails, recent full images. */
   TW.saveOffline = function (p, onProg) {
+    var ks = ['pt:', 'chg:', 'def:'].map(function (k) { return 'api:' + k + p.lat.toFixed(3) + ',' + p.lon.toFixed(3); });
+    TW.pin(ks);
     return TW.search({ products: TW.PRODUCT_KEYS, point: [p.lat, p.lon], limit: 600, key: 'pt:' + p.lat.toFixed(3) + ',' + p.lon.toFixed(3) }).then(function (r) {
       TW.search({ products: ['GCOV', 'UR'], point: [p.lat, p.lon], limit: 500, key: 'chg:' + p.lat.toFixed(3) + ',' + p.lon.toFixed(3) }).catch(function () { /* optional */ });
       TW.search({ products: ['GUNW', 'GOFF'], point: [p.lat, p.lon], limit: 300, key: 'def:' + p.lat.toFixed(3) + ',' + p.lon.toFixed(3) }).catch(function () { /* optional */ });
-      var urls = [];
-      r.granules.forEach(function (gr) { if (gr.thumb) urls.push(gr.thumb); });
+      /* full images first (they are what the Change Lab needs), then thumbnails */
+      var urls = [], saved = 0;
       TW.groupStacks(r.granules.filter(function (x) { return x.product === 'GCOV'; })).slice(0, 2).forEach(function (s) { s.items.slice(-6).forEach(function (gr) { if (gr.browse) urls.push(gr.browse); }); });
+      r.granules.forEach(function (gr) { if (gr.thumb) urls.push(gr.thumb); });
       urls = urls.slice(0, 120);
-      var done = 0;
-      return urls.reduce(function (pr, u) {
-        return pr.then(function () { return TW.fetchT(u, 60000, { mode: 'cors' }).then(function (x) { return x.blob(); }).catch(function () { /* skip */ }).then(function () { done++; if (onProg) onProg(done / urls.length); }); });
-      }, Promise.resolve()).then(function () { return urls.length; });
+      if (!('caches' in window)) return 0;
+      return caches.open('tw-saved').then(function (cache) {
+        var done = 0;
+        return urls.reduce(function (pr, u) {
+          return pr.then(function () {
+            return cache.match(u).then(function (hit) {
+              if (hit) { saved++; return; }
+              return TW.fetchT(u, 60000, { mode: 'cors', credentials: 'omit' }).then(function (x) { if (x.ok) return cache.put(u, x).then(function () { saved++; }); }).catch(function () { /* skip */ });
+            }).then(function () { done++; if (onProg) onProg(done / urls.length); });
+          });
+        }, Promise.resolve()).then(function () { return saved; });
+      });
     });
   };
 
@@ -808,9 +854,9 @@
     var zip = 'https://github.com/samuelakosaonyejekwe/terrawaltz/archive/refs/heads/main.zip';
     var cards = [
       ['android', '🤖 Android (any phone or tablet)', '<ol><li>Open this page in <b>Chrome</b>, Edge, Samsung Internet or Firefox.</li><li>Tap <b>Install app</b> below — or the browser menu <b>⋮ → Install app / Add to Home screen</b>.</li><li>Launch TerraWaltz from your home screen. It works in airplane mode.</li></ol>'],
-      ['ios', ' iPhone &amp; iPad', '<ol><li>Open this page in <b>Safari</b> (iOS 16.4+ also works from Chrome/Edge).</li><li>Tap the <b>Share</b> button <span aria-hidden="true">⬆︎</span>.</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open TerraWaltz from the home screen — it works offline.</li></ol>'],
+      ['ios', '📱 iPhone &amp; iPad', '<ol><li>Open this page in <b>Safari</b> (iOS 16.4+ also works from Chrome/Edge).</li><li>Tap the <b>Share</b> button <span aria-hidden="true">⬆︎</span>.</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open TerraWaltz from the home screen — it works offline.</li></ol>'],
       ['windows', '🪟 Windows / 🐧 Linux / ChromeOS', '<ol><li>In <b>Chrome</b> or <b>Edge</b>, click <b>Install app</b> below or the install icon ⊕ in the address bar.</li><li>TerraWaltz opens in its own window and appears in Start menu / app launcher.</li></ol>'],
-      ['mac', ' macOS', '<ol><li><b>Safari 17+</b>: File → <b>Add to Dock</b>.</li><li><b>Chrome/Edge</b>: click <b>Install app</b> below or ⊕ in the address bar.</li></ol>']
+      ['mac', '💻 macOS', '<ol><li><b>Safari 17+</b>: File → <b>Add to Dock</b>.</li><li><b>Chrome/Edge</b>: click <b>Install app</b> below or ⊕ in the address bar.</li></ol>']
     ];
     var mine = plat === 'linux' || plat === 'other' ? 'windows' : plat;
     page.innerHTML = '<div class="page-head"><div><div class="kicker">Install · Download · Offline</div><h1>Take TerraWaltz anywhere</h1><p>Install it like a native app on any computer, Android phone, iPhone or iPad. Once opened, the app and the places you viewed keep working offline and in airplane mode; fresh NISAR data loads automatically whenever you are back online.</p></div></div>' +
@@ -825,7 +871,7 @@
       else TW.toast(plat === 'ios' ? 'On iPhone/iPad: tap Share ⬆︎ then “Add to Home Screen”.' : 'Use your browser menu → “Install app” / “Add to Home screen”.', '', 7000);
     });
     $('#chkUpd', page).addEventListener('click', function () {
-      var r = TW.swReg(); if (!r) { TW.toast('Updates are applied automatically when online.'); return; }
+      var r = TW.swReg(); if (!r) { TW.toast(location.protocol === 'file:' ? 'This copy was opened from a file. Download the ZIP again for the newest version.' : 'Updates are applied automatically when online.'); return; }
       r.update().then(function () { setTimeout(function () { if (!r.waiting && !r.installing) TW.toast('You have the latest version (' + TW.version + ').'); }, 1500); }).catch(function () { TW.toast('Offline — will check when connected.', 'err'); });
     });
     $('#persist', page).addEventListener('click', function () {
@@ -833,8 +879,11 @@
       else TW.toast('Not supported on this browser.');
     });
     function offState() {
+      TW.getReg().then(function (reg) { offLines(reg); });
+    }
+    function offLines(reg) {
       var s = $('#offState', page); if (!s) return;
-      var reg = TW.swReg(), lines = [(reg && reg.active ? '✓' : '•') + ' Offline engine ' + (reg && reg.active ? 'active — the app opens without internet' : 'starting (reload once while online)')];
+      var lines = [(reg && reg.active ? '✓' : '•') + ' Offline engine ' + (reg && reg.active ? 'active — the app opens without internet' : location.protocol === 'file:' ? 'not available when opened from a file (use the web address to install)' : 'starting (reload once while online)')];
       var p1 = navigator.storage && navigator.storage.estimate ? navigator.storage.estimate() : Promise.resolve(null);
       var p2 = navigator.storage && navigator.storage.persisted ? navigator.storage.persisted() : Promise.resolve(null);
       Promise.all([p1, p2]).then(function (r) {
@@ -858,13 +907,13 @@
   TW.views.about = { title: 'About', render: function (page) {
     page.innerHTML = '<div class="page-head"><div><div class="kicker">About</div><h1>TerraWaltz</h1><p>An open, installable surface-change studio for NISAR radar data — built for the 2026 NASA Space Apps Challenge “Dancing with the SARs”.</p></div></div>' +
       '<div class="grid g2"><div class="card"><h2>Live data sources</h2><ul class="small">' +
-      '<li><b>NASA CMR</b> (Common Metadata Repository) — live search of NISAR products archived at the <b>Alaska Satellite Facility DAAC</b>: GCOV, GUNW, GOFF, SME2 and Urgent-Response collections.</li>' +
+      '<li><b>NASA CMR</b> (Common Metadata Repository) — live search of NISAR products archived at the <b>Alaska Satellite Facility DAAC</b>: GCOV, GUNW, GOFF and Urgent-Response collections.</li>' +
       '<li><b>NISAR browse imagery</b> — public geocoded previews served by ASF/NASA Earthdata Cloud.</li>' +
       '<li><b>NASA EONET</b> — live natural events. <b>USGS</b> — earthquakes M5.5+.</li>' +
       '<li><b>NASA GIBS</b> — Blue Marble, Black Marble and daily MODIS optical imagery.</li>' +
-      '<li>Basemaps © OpenStreetMap contributors, CARTO, Esri. Place search: OpenStreetMap Nominatim.</li></ul></div>' +
-      '<div class="card"><h2>How it stays fresh — without a server</h2><p class="small">TerraWaltz is a static web app. Every visitor\'s own browser fetches data directly from NASA\'s public APIs, so it keeps working when the developer\'s computer is off and scales to any number of users. A service worker stores the app and data you have viewed for offline use, checks for new app versions. On supporting devices it also refreshes NISAR passes in the background. On every device, you can add predicted passes to your own calendar for alerts.</p>' +
-      '<h3>Privacy &amp; security</h3><p class="small">No accounts, no cookies, no analytics, no tracking. Your watchlist stays on your device. A strict Content-Security-Policy limits the app to NASA and map-tile hosts; all external text is escaped before display.</p></div>' +
+      '<li>Basemaps © Esri and OpenStreetMap contributors. Place search: OpenStreetMap Nominatim.</li></ul></div>' +
+      '<div class="card"><h2>How it stays fresh — without a server</h2><p class="small">TerraWaltz is a static web app. Every visitor\'s own browser fetches data directly from NASA\'s public APIs, so it keeps working when the developer\'s computer is off and scales to any number of users. A service worker stores the app and the data you have viewed for offline use, and checks for new app versions. On supporting devices it also refreshes NISAR passes in the background. On every device, you can add predicted passes to your own calendar for alerts.</p>' +
+      '<h3>Privacy &amp; security</h3><p class="small">No accounts, no cookies, no analytics, no tracking. Your watchlist stays on your device. A strict Content-Security-Policy limits the app to NASA, USGS, OpenStreetMap and map-tile hosts; all external text is escaped before display.</p></div>' +
       '<div class="card"><h2>Method &amp; limitations</h2><ul class="small"><li>Browse images (8-bit previews) are georeferenced by matching their valid-pixel extent to the CMR footprint, then reprojected to Web-Mercator — accurate to a few browse pixels.</li><li>Change maps compare log-scaled browse brightness after de-speckling, <b>relative radiometric normalisation</b> on stable pixels and a <b>statistical (CFAR) threshold</b> set from the measured noise. You can also compare against a multi-pass median baseline. Only same-track/frame pairs are compared. For calibrated γ⁰ in dB at full resolution, the Change Lab generates a ready-to-run Python kit.</li><li>NISAR products are currently “provisional”; coverage and latency are evolving.</li><li>NASA serves full-resolution HDF5 files to signed-in users: a free Earthdata account and one sign-in per browser. TerraWaltz guides you through it and generates <span class="mono">earthaccess</span> download scripts.</li><li>Upcoming passes are predicted from NISAR\'s exact 12-day repeat orbit; schedule changes or data gaps can occur.</li></ul></div>' +
       '<div class="card"><h2>NISAR at a glance</h2><ul class="small"><li>Joint mission of NASA and ISRO, launched 30 July 2025 on a GSLV from Sriharikota, India.</li><li>L-band (NASA, λ ≈ 24 cm) and S-band (ISRO) SAR with a 12 m reflector antenna and ~242 km swath.</li><li>Maps nearly all of Earth\'s land and ice every 12 days, day and night, through clouds.</li></ul><p class="small muted">TerraWaltz v' + esc(TW.version) + ' · Source: <a href="https://github.com/samuelakosaonyejekwe/terrawaltz" target="_blank" rel="noopener">github.com/samuelakosaonyejekwe/terrawaltz</a> · MIT licence. Not an official NASA or ISRO product.</p></div></div>';
   } };
