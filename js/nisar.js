@@ -37,7 +37,7 @@
       id: e.id, title: title, product: p[3] || '?', pipeline: p[2] || '', urgent: p[2] === 'UR',
       cycle: p[4], track: p[5], dir: p[6] === 'A' ? 'Ascending' : 'Descending', dirCode: p[6], frame: p[7],
       stack: (p[5] || '') + '_' + (p[6] || '') + '_' + (p[7] || ''),
-      start: e.time_start, end: e.time_end, size: e.granule_size ? +e.granule_size : null,
+      start: e.time_start, end: e.time_end, updated: e.updated, size: e.granule_size ? +e.granule_size : null,
       poly: poly, browse: null, thumb: null, h5: null, qa: null, pol: null
     };
     if (g2.product === 'GCOV') g2.pol = p[9];
@@ -211,20 +211,63 @@
     }
     return out;
   };
-  /* Change between two dates (browse DN ~ log-scaled backscatter, so a difference ≈ a log-ratio). */
-  TW.changeDetect = function (A, B, N, thr, rad) {
-    var fa = TW.boxFilter(A.lum, N, rad), fb = TW.boxFilter(B.lum, N, rad);
-    var diff = new Float32Array(N * N), up = 0, down = 0, n = 0, sum = 0, hist = new Array(41).fill ? new Array(41).fill(0) : [];
-    if (!hist.length) for (var h0 = 0; h0 < 41; h0++) hist.push(0);
-    for (var k = 0; k < N * N; k++) {
-      var v = fb[k] - fa[k];
-      diff[k] = v;
-      if (v !== v) continue;
+  /* Change between two dates. Browse DN is log-scaled backscatter, so a difference ≈ a log-ratio.
+     1) Relative radiometric normalisation: fit B → A on pseudo-invariant pixels (iteratively re-weighted,
+        reduced-major-axis), removing per-image contrast stretch differences.
+     2) CFAR threshold: noise σ estimated robustly (MAD) from the data; threshold = z·σ for the chosen
+        false-alarm rate, so "change" means statistically significant change, not an arbitrary cut-off. */
+  function median(arr) { var a = Float32Array.from(arr).sort(); return a.length ? a[a.length >> 1] : 0; }
+  function mad(arr, m) { var b = new Float32Array(arr.length); for (var i = 0; i < arr.length; i++) b[i] = Math.abs(arr[i] - m); return median(b); }
+  TW.Z = { '90': 1.645, '95': 1.96, '99': 2.576, '99.9': 3.291 };
+  TW.changeDetect = function (A, B, N, o) {
+    o = o || {};
+    var fa = TW.boxFilter(A.lum, N, o.rad || 0), fb = TW.boxFilter(B.lum, N, o.rad || 0), n2 = N * N;
+    var idx = [];
+    for (var k = 0; k < n2; k++) if (fa[k] === fa[k] && fb[k] === fb[k]) idx.push(k);
+    var step = Math.max(1, Math.floor(idx.length / 40000)), xa = [], xb = [];
+    for (var s = 0; s < idx.length; s += step) { xa.push(fa[idx[s]]); xb.push(fb[idx[s]]); }
+    var gain = 1, off = 0, invFrac = 1;
+    if (o.normalize !== false && xa.length > 50) {
+      var mA = median(xa), mB = median(xb), sA = mad(xa, mA) || 1, sB = mad(xb, mB) || 1;
+      gain = Math.max(0.5, Math.min(2, sA / sB)); off = mA - gain * mB;
+      for (var it = 0; it < 4; it++) {
+        var r = xa.map(function (v, i) { return gain * xb[i] + off - v; }), mr = median(r), sr = 1.4826 * mad(r, mr) || 1;
+        var sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, c = 0;
+        for (var i = 0; i < r.length; i++) if (Math.abs(r[i] - mr) < 2 * sr) { var a = xa[i], b = xb[i]; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; c++; }
+        if (c < 30) break;
+        var ma = sa / c, mb = sb / c, va = saa / c - ma * ma, vb = sbb / c - mb * mb, cov = sab / c - ma * mb;
+        if (vb <= 0 || va <= 0) break;
+        gain = Math.max(0.5, Math.min(2, (cov >= 0 ? 1 : -1) * Math.sqrt(va / vb))); off = ma - gain * mb; invFrac = c / r.length;
+      }
+    }
+    var diff = new Float32Array(n2), samp = [];
+    for (var k2 = 0; k2 < n2; k2++) diff[k2] = gain * fb[k2] + off - fa[k2];
+    for (var s2 = 0; s2 < idx.length; s2 += step) samp.push(diff[idx[s2]]);
+    var md = median(samp), sigma = Math.max(0.5, 1.4826 * mad(samp, md));
+    var z = TW.Z[o.far || '99'] || 2.576, thr = o.auto === false ? o.thr : Math.max(3, z * sigma);
+    var up = 0, down = 0, n = 0, sum = 0, hist = [], bw = Math.max(1, thr / 4);
+    for (var h0 = 0; h0 < 41; h0++) hist.push(0);
+    for (var k3 = 0; k3 < n2; k3++) {
+      var v = diff[k3]; if (v !== v) continue;
       n++; sum += v;
       if (v > thr) up++; else if (v < -thr) down++;
-      var hb = Math.max(0, Math.min(40, Math.round(v / 5) + 20)); hist[hb]++;
+      hist[Math.max(0, Math.min(40, Math.round(v / bw) + 20))]++;
     }
-    return { diff: diff, n: n, up: n ? up / n : 0, down: n ? down / n : 0, mean: n ? sum / n : 0, hist: hist, thr: thr };
+    return { diff: diff, n: n, up: n ? up / n : 0, down: n ? down / n : 0, mean: n ? sum / n : 0, hist: hist, bw: bw, thr: thr, sigma: sigma, z: z, gain: gain, off: off, inv: invFrac };
+  };
+  /* Temporal baseline: per-pixel median of several earlier passes — suppresses speckle and one-off anomalies. */
+  TW.medianSample = function (list) {
+    var N = list[0].N, n2 = N * N, lum = new Float32Array(n2), vals = [], valid = 0;
+    for (var k = 0; k < n2; k++) {
+      vals.length = 0;
+      for (var j = 0; j < list.length; j++) { var v = list[j].lum[k]; if (v === v) vals.push(v); }
+      if (!vals.length) { lum[k] = NaN; continue; }
+      vals.sort(function (a, b) { return a - b; });
+      lum[k] = vals.length % 2 ? vals[vals.length >> 1] : (vals[vals.length / 2 - 1] + vals[vals.length / 2]) / 2; valid++;
+    }
+    var rgba = new Uint8ClampedArray(n2 * 4);
+    for (var q = 0; q < n2; q++) { var L2 = lum[q]; if (L2 === L2) { rgba[q * 4] = rgba[q * 4 + 1] = rgba[q * 4 + 2] = L2; rgba[q * 4 + 3] = 255; } }
+    return { lum: lum, rgba: rgba, N: N, valid: valid / n2 };
   };
   TW.paintChange = function (canvas, res, N, thr, baseRgba) {
     canvas.width = N; canvas.height = N;
@@ -249,6 +292,163 @@
   TW.meanLum = function (s) {
     var t = 0, n = 0; for (var k = 0; k < s.lum.length; k++) if (s.lum[k] === s.lum[k]) { t += s.lum[k]; n++; }
     return n ? t / n : null;
+  };
+
+
+  /* ---------- pass prediction (NISAR flies an exact 12-day repeat orbit) ---------- */
+  TW.REPEAT_DAYS = 12;
+  TW.predictPasses = function (granules, horizonDays) {
+    var acq = granules.filter(function (x) { return x.product === 'GCOV' || x.product === 'GSLC' || x.product === 'RSLC'; });
+    if (!acq.length) acq = granules.filter(function (x) { return x.sec; }).map(function (x) { return { stack: x.stack, track: x.track, dir: x.dir, frame: x.frame, start: x.sec }; });
+    var now = Date.now(), rep = TW.REPEAT_DAYS * 864e5, out = [];
+    TW.groupStacks(acq).forEach(function (st) {
+      var last = new Date(st.items[st.items.length - 1].start).getTime(), t = last;
+      while (t <= now) t += rep;
+      var gaps = [];
+      for (var i = 1; i < st.items.length; i++) gaps.push(TW.days(st.items[i - 1].start, st.items[i].start));
+      var regular = gaps.filter(function (g) { return g % TW.REPEAT_DAYS === 0; }).length;
+      out.push({ stack: st.key, track: st.track, dir: st.dir, frame: st.frame, last: new Date(last).toISOString(), next: new Date(t).toISOString(), count: st.items.length,
+        confidence: st.items.length < 2 ? 'low' : regular / gaps.length > 0.8 ? 'high' : 'medium' });
+    });
+    out.sort(function (a, b) { return a.next < b.next ? -1 : 1; });
+    return horizonDays ? out.filter(function (p) { return new Date(p.next) - now < horizonDays * 864e5; }) : out;
+  };
+  /* Typical time from acquisition to publication in NASA's archive, measured from the granules themselves. */
+  TW.latencyHours = function (granules) {
+    /* only recent granules: older ones get re-processed later, which moves their "updated" date */
+    var recent = Date.now() - 30 * 864e5;
+    var l = granules.filter(function (x) { return x.updated && x.start && new Date(x.start).getTime() > recent; }).map(function (x) { return (new Date(x.updated) - new Date(x.start)) / 36e5; }).filter(function (h) { return h > 0 && h < 24 * 14; });
+    if (!l.length) return 48;
+    l.sort(function (a, b) { return a - b; });
+    return Math.round(l[l.length >> 1]);
+  };
+
+  /* ---------- calendar export: native alerts on any phone/computer, even with the app closed ---------- */
+  function icsDate(d) { return new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); }
+  function icsText(t) { return String(t).replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+  function fold(line) { var out = [], s = line; while (s.length > 73) { out.push(s.slice(0, 73)); s = ' ' + s.slice(73); } out.push(s); return out.join('\r\n'); }
+  TW.makeICS = function (places) {
+    var L2 = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TerraWaltz//NISAR passes//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:NISAR passes (TerraWaltz)', 'REFRESH-INTERVAL;VALUE=DURATION:P1D'];
+    var stamp = icsDate(Date.now()), base = location.href.split('#')[0];
+    places.forEach(function (pl) {
+      (pl.passes || []).forEach(function (p, i) {
+        var link = base + TW.buildHash('change', { lat: pl.lat.toFixed(4), lon: pl.lon.toFixed(4), name: pl.name });
+        var what = 'NISAR T' + p.track + ' ' + p.dir + ' F' + p.frame;
+        [['pass', p.next, '🛰 NISAR pass over ' + pl.name, 'Predicted ' + what + ' radar acquisition (12-day repeat orbit).'],
+         ['data', new Date(new Date(p.next).getTime() + (pl.latencyH || 48) * 36e5).toISOString(), '📡 New NISAR data likely ready: ' + pl.name, 'Typical publication delay ≈ ' + Math.round((pl.latencyH || 48) / 24 * 10) / 10 + ' days. Open TerraWaltz to see what changed.']
+        ].forEach(function (ev) {
+          L2.push('BEGIN:VEVENT', 'UID:tw-' + ev[0] + '-' + p.stack + '-' + pl.lat.toFixed(3) + '_' + pl.lon.toFixed(3) + '@terrawaltz', 'DTSTAMP:' + stamp,
+            'DTSTART:' + icsDate(ev[1]), 'DTEND:' + icsDate(new Date(ev[1]).getTime() + 15 * 60000), 'RRULE:FREQ=DAILY;INTERVAL=' + TW.REPEAT_DAYS + ';COUNT=30',
+            fold('SUMMARY:' + icsText(ev[2])), fold('DESCRIPTION:' + icsText(ev[3] + ' ' + link)), 'GEO:' + pl.lat.toFixed(4) + ';' + pl.lon.toFixed(4), fold('URL:' + link));
+          if (ev[0] === 'data') L2.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold('DESCRIPTION:' + icsText(ev[2])), 'TRIGGER:PT0M', 'END:VALARM');
+          L2.push('END:VEVENT');
+        });
+      });
+    });
+    L2.push('END:VCALENDAR');
+    return L2.join('\r\n') + '\r\n';
+  };
+  TW.saveFile = function (name, text, type) {
+    var blob = new Blob([text], { type: type || 'text/plain' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  };
+
+  /* ---------- calibrated analysis kit (full-resolution HDF5 via NASA's official earthaccess login) ---------- */
+  function pyStr(s) { return JSON.stringify(String(s)); }
+  TW.makeCalibratedKit = function (o) {
+    return [
+      '#!/usr/bin/env python3',
+      '"""TerraWaltz calibrated NISAR change kit',
+      '',
+      'Measures calibrated radar backscatter change (gamma-0, in dB) between two NISAR GCOV',
+      'products over ' + o.name.replace(/"/g, "'") + ' — the full-resolution counterpart of the TerraWaltz change map.',
+      '',
+      'Setup (once):   pip install earthaccess h5py numpy pyproj matplotlib',
+      'Run:            python ' + o.file,
+      'Login:          a free NASA Earthdata account (https://urs.earthdata.nasa.gov/users/new);',
+      '                earthaccess asks for it once, or reads ~/.netrc / EARTHDATA_USERNAME + EARTHDATA_PASSWORD.',
+      '"""',
+      'import sys, os',
+      'import numpy as np',
+      'import h5py, earthaccess',
+      'from pyproj import Transformer',
+      '',
+      'BEFORE_URL = ' + pyStr(o.a),
+      'AFTER_URL = ' + pyStr(o.b),
+      'LAT, LON, BOX_KM = ' + o.lat.toFixed(5) + ', ' + o.lon.toFixed(5) + ', ' + o.km,
+      'LOOKS = 5          # boxcar window (pixels) to suppress speckle before the ratio',
+      'THRESH_DB = 3.0    # |change| above this is reported as significant',
+      '',
+      'def find_grid(f):',
+      '    for band in ("LSAR", "SSAR"):',
+      '        for freq in ("frequencyA", "frequencyB"):',
+      '            p = f"/science/{band}/GCOV/grids/{freq}"',
+      '            if p in f:',
+      '                return f[p]',
+      '    f.visit(print)',
+      '    sys.exit("GCOV grid group not found - see the file layout printed above")',
+      '',
+      'def crop(path, pol=None):',
+      '    with h5py.File(path, "r") as f:',
+      '        g = find_grid(f)',
+      '        pols = [p for p in ("HHHH", "VVVV", "HVHV", "VHVH") if p in g]',
+      '        pol = pol if pol in pols else pols[0]',
+      '        x, y = g["xCoordinates"][:], g["yCoordinates"][:]',
+      '        proj = g["projection"]',
+      '        epsg = int(proj.attrs.get("epsg_code", proj[()]))',
+      '        tr = Transformer.from_crs(4326, epsg, always_xy=True)',
+      '        dlat = BOX_KM / 2 / 110.574',
+      '        dlon = BOX_KM / 2 / (111.32 * np.cos(np.radians(LAT)))',
+      '        xs, ys = tr.transform([LON - dlon, LON + dlon, LON - dlon, LON + dlon], [LAT - dlat, LAT - dlat, LAT + dlat, LAT + dlat])',
+      '        ix = np.where((x >= min(xs)) & (x <= max(xs)))[0]',
+      '        iy = np.where((y >= min(ys)) & (y <= max(ys)))[0]',
+      '        if ix.size == 0 or iy.size == 0:',
+      '            sys.exit("The box does not overlap " + os.path.basename(path))',
+      '        data = g[pol][iy.min():iy.max() + 1, ix.min():ix.max() + 1].astype("float64")',
+      '        return data, x[ix.min():ix.max() + 1], y[iy.min():iy.max() + 1], pol, epsg',
+      '',
+      'def boxcar(a, n):',
+      '    m = np.isfinite(a) & (a > 0)',
+      '    v = np.where(m, a, 0.0)',
+      '    k = np.ones(n) / n',
+      '    sm = lambda z: np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 0, np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 1, z))',
+      '    num, den = sm(v), sm(m.astype(float))',
+      '    with np.errstate(invalid="ignore", divide="ignore"):',
+      '        return np.where(den > 0.5, num / den, np.nan)',
+      '',
+      'earthaccess.login()',
+      'paths = earthaccess.download([BEFORE_URL, AFTER_URL], local_path="nisar_data")',
+      'A, xa, ya, pol, epsg = crop(paths[0])',
+      'B, xb, yb, _, _ = crop(paths[1], pol)',
+      '# put B on A\'s grid (same track/frame products share a geocoding grid; nearest index is exact then)',
+      'B = B[np.abs(yb[None, :] - ya[:, None]).argmin(1)][:, np.abs(xb[None, :] - xa[:, None]).argmin(1)]',
+      'ratio_db = 10 * np.log10(boxcar(B, LOOKS) / boxcar(A, LOOKS))',
+      'ok = np.isfinite(ratio_db)',
+      'print(f"Polarisation {pol}, EPSG:{epsg}, {ok.sum()} valid pixels")',
+      'print(f"Median gamma0 before: {10*np.log10(np.nanmedian(A[A>0])):.2f} dB   after: {10*np.log10(np.nanmedian(B[B>0])):.2f} dB")',
+      'print(f"Brighter by > {THRESH_DB} dB: {100*np.mean(ratio_db[ok] > THRESH_DB):.2f} %")',
+      'print(f"Darker  by > {THRESH_DB} dB: {100*np.mean(ratio_db[ok] < -THRESH_DB):.2f} %")',
+      'np.savez_compressed("terrawaltz_change.npz", ratio_db=ratio_db, x=xa, y=ya, epsg=epsg)',
+      'try:',
+      '    import matplotlib.pyplot as plt',
+      '    ext = [xa.min(), xa.max(), ya.min(), ya.max()]',
+      '    fig, ax = plt.subplots(1, 3, figsize=(15, 5))',
+      '    for a, img, t in ((ax[0], 10*np.log10(A), "Before γ0 (dB)"), (ax[1], 10*np.log10(B), "After γ0 (dB)")):',
+      '        im = a.imshow(img, cmap="gray", vmin=-25, vmax=0, extent=ext); a.set_title(t); fig.colorbar(im, ax=a)',
+      '    im = ax[2].imshow(ratio_db, cmap="RdBu_r", vmin=-6, vmax=6, extent=ext); ax[2].set_title("Change (dB)"); fig.colorbar(im, ax=ax[2])',
+      '    fig.suptitle(' + pyStr('NISAR change at ' + o.name) + ')',
+      '    fig.savefig("terrawaltz_change.png", dpi=150, bbox_inches="tight")',
+      '    print("Saved terrawaltz_change.png and terrawaltz_change.npz")',
+      'except ImportError:',
+      '    print("Saved terrawaltz_change.npz (install matplotlib for the PNG)")',
+      ''].join('\n');
+  };
+  TW.makeDownloadScript = function (granules, label) {
+    var urls = granules.filter(function (g2) { return g2.h5; }).map(function (g2) { return g2.h5; });
+    return ['#!/usr/bin/env python3', '"""Download ' + urls.length + ' NISAR products (' + label.replace(/"/g, "'") + ') with NASA earthaccess.', '',
+      'pip install earthaccess   ·   python this_file.py   ·   free Earthdata login asked once', '"""', 'import earthaccess', 'URLS = [',
+      urls.map(function (u) { return '    ' + pyStr(u) + ','; }).join('\n'), ']', 'earthaccess.login()', 'earthaccess.download(URLS, local_path="nisar_data")', ''].join('\n');
   };
 
   /* ---------- curated places where Earth "dances" ---------- */

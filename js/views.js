@@ -119,7 +119,7 @@
 
   /* ================= LIVE ================= */
   TW.views.live = { title: 'Live', render: function (page) {
-    var timers = [], map, layer = L.layerGroup(), overlay = null, data = [], prods = TW.pref.get('liveProds', ['GCOV', 'GUNW', 'GOFF', 'UR']);
+    var lastLoad = 0, timers = [], map, layer = L.layerGroup(), overlay = null, data = [], prods = TW.pref.get('liveProds', ['GCOV', 'GUNW', 'GOFF', 'UR']);
     page.innerHTML =
       '<section class="hero"><div class="kicker">NASA-ISRO Synthetic Aperture Radar · live</div>' +
       '<h1>Watch Earth\'s surface <span>dance</span> — in radar.</h1>' +
@@ -196,7 +196,8 @@
         data = r.granules; draw();
         $('#liveBanner', page).innerHTML = staleBanner(r);
         var newest = data[0];
-        $('#liveTime', page).textContent = (r.stale ? 'Saved ' : 'Live · updated ') + TW.ago(r.time) + (newest ? ' · newest pass acquired ' + TW.ago(newest.start) : '');
+        lastLoad = Date.now();
+        $('#liveTime', page).textContent = (r.stale ? (r.unknownAge ? 'Offline · showing saved data' : 'Offline · saved ' + TW.ago(r.time)) : 'Live · updated just now') + (newest ? ' · newest pass acquired ' + TW.ago(newest.start) : '');
       }).catch(function () {
         $('#liveTime', page).textContent = 'Could not reach NASA right now — will retry.';
         $('#liveList', page).innerHTML = '<div class="empty">NASA CMR is unreachable and nothing is saved yet. Check your connection.</div>';
@@ -225,7 +226,9 @@
     load();
     timers.push(setInterval(function () { if (TW.online() && document.visibilityState === 'visible') load(); }, 5 * 60 * 1000));
     TW.onReconnect = load;
-    return function () { timers.forEach(clearInterval); TW.onReconnect = null; if (overlay) overlay.remove(); map.remove(); };
+    var onVis = function () { if (document.visibilityState === 'visible' && TW.online() && Date.now() - lastLoad > 3 * 60 * 1000) load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return function () { timers.forEach(clearInterval); TW.onReconnect = null; document.removeEventListener('visibilitychange', onVis); if (overlay) overlay.remove(); map.remove(); };
   } };
 
   /* ================= EXPLORE ================= */
@@ -243,6 +246,14 @@
     TW.on(panel, 'click', '[data-prod]', function (e, t) { prod = t.getAttribute('data-prod'); stackKey = null; TW.setParams({ lat: here.lat.toFixed(4), lon: here.lon.toFixed(4), name: here.n, p: prod }); renderPanel(lastR); });
     TW.on(panel, 'click', '[data-stack]', function (e, t) { stackKey = t.getAttribute('data-stack'); renderPanel(lastR); });
     TW.on(panel, 'click', '[data-g]', function (e, t) { pick(t.getAttribute('data-g')); });
+    TW.on(panel, 'click', '[data-cal]', function () { TW.calendarFor([{ name: here.n, lat: here.lat, lon: here.lon, passes: here.passes, latencyH: here.latencyH }]); });
+    TW.on(panel, 'click', '[data-script]', function () {
+      var st = stacks.filter(function (x) { return x.key === stackKey; })[0]; if (!st) return;
+      TW.saveFile('nisar_download_' + prod + '_' + st.key + '.py', TW.makeDownloadScript(st.items, prod + ' T' + st.track + ' ' + st.dir + ' F' + st.frame + ' over ' + here.n), 'text/x-python');
+      TW.earthdataHelp('kit');
+    });
+    TW.on(panel, 'click', '[data-edl]', function () { TW.earthdataHelp('file'); });
+    TW.on(panel, 'click', '[data-h5]', function (e, t) { if (!TW.pref.get('edlSeen', false)) { e.preventDefault(); TW.earthdataHelp('file', t.getAttribute('href')); } });
 
     function setPoint(lat, lon, name) {
       here = { lat: +lat, lon: +lon, n: name || TW.fmtLL(+lat, +lon) };
@@ -268,16 +279,19 @@
       if (!stackKey || !stacks.some(function (s) { return s.key === stackKey; })) stackKey = stacks[0] ? stacks[0].key : null;
       var st = stacks.filter(function (s) { return s.key === stackKey; })[0];
       var gcov = all.filter(function (x) { return x.product === 'GCOV'; });
+      var passes = TW.predictPasses(all), latency = TW.latencyHours(all);
+      here.passes = passes; here.latencyH = latency;
       var revisit = '';
       if (st && st.items.length > 1) revisit = Math.round(TW.days(st.items[0].start, st.items[st.items.length - 1].start) / (st.items.length - 1)) + '-day average revisit';
       panel.innerHTML = staleBanner(r) + '<h2>' + esc(here.n) + '</h2><div class="small muted">' + TW.fmtLL(here.lat, here.lon) + ' · ' + all.length + ' NISAR granules' +
         (all.length ? ' · ' + TW.fmtShort(all[all.length - 1].start) + ' → ' + TW.fmtShort(all[0].start) : '') + '</div>' +
         '<div class="btn-row" style="margin:10px 0"><a class="btn btn-lime btn-sm" href="' + TW.buildHash('change', { lat: here.lat.toFixed(4), lon: here.lon.toFixed(4), name: here.n }) + '"' + (gcov.length < 2 ? ' aria-disabled="true"' : '') + '>◐ Measure change here</a><button class="btn btn-sm" id="watchBtn">★ Watch</button><button class="btn btn-sm" id="shareBtn">⤴ Share</button></div>' +
+        TW.nextPassesHtml(passes, latency) +
         (all.length ? '' : '<div class="empty">NISAR has not published data over this exact point yet. It maps nearly all land and ice every 12 days — try a nearby spot or a suggested place.</div>') +
         '<div class="chips" style="margin-bottom:8px">' + TW.PRODUCT_KEYS.map(function (k) { return '<button class="chip" data-prod="' + k + '" aria-pressed="' + (k === prod) + '"' + (counts[k] ? '' : ' disabled') + '><span class="sw" style="--c:' + TW.PRODUCTS[k].color + '"></span>' + k + ' <b>' + counts[k] + '</b></button>'; }).join('') + '</div>' +
         (stacks.length ? '<div class="small muted">' + esc(TW.PRODUCTS[prod].what) + '</div><div class="small" style="margin:8px 0 4px">Viewing geometry (track · direction · frame):</div><div class="stack-tabs">' + stacks.map(function (s) {
           return '<button class="chip" data-stack="' + esc(s.key) + '" aria-pressed="' + (s.key === stackKey) + '">T' + esc(s.track) + ' ' + esc(s.dir.slice(0, 4)) + '. F' + esc(s.frame) + ' <b>' + s.items.length + '</b></button>';
-        }).join('') + '</div><div class="small faint">' + esc(revisit) + '</div><div class="timeline" id="tl">' + st.items.slice().reverse().map(function (gr) {
+        }).join('') + '</div><div class="small faint">' + esc(revisit) + ' · <button class="btn btn-sm btn-ghost" data-script>⬇ Script: download all ' + st.items.length + ' in this geometry</button></div><div class="timeline" id="tl">' + st.items.slice().reverse().map(function (gr) {
           return '<button class="tl" data-g="' + esc(gr.id) + '">' + (gr.thumb ? '<img loading="lazy" alt="" src="' + esc(gr.thumb) + '">' : '<div style="height:80px"></div>') + '<div class="ab">' + (gr.ref ? TW.fmtShort(gr.sec) : TW.fmtShort(gr.start)) + '</div>' + (gr.ref ? '<div>' + TW.days(gr.ref, gr.sec) + '-day pair</div>' : '') + '</button>';
         }).join('') + '</div><div id="detail"></div>' : '');
       $('#watchBtn', panel).addEventListener('click', function () { TW.watch.add(here); });
@@ -294,7 +308,7 @@
         '<label class="field" style="margin-top:8px">Radar image opacity<input type="range" min="0" max="100" value="85" id="op"></label>' +
         '<div class="btn-row"><label class="chip"><input type="checkbox" id="opt"> Optical view that day (NASA MODIS)</label></div>' +
         '<div class="small faint" id="ovs" style="margin-top:6px"><span class="spinner"></span> Loading radar image…</div>' +
-        '<div class="btn-row" style="margin-top:8px">' + (gr.h5 ? '<a class="btn btn-sm" href="' + esc(gr.h5) + '" target="_blank" rel="noopener">⬇ HDF5 data</a>' : '') + (gr.qa ? '<a class="btn btn-sm" href="' + esc(gr.qa) + '" target="_blank" rel="noopener">QA report</a>' : '') + '<span class="tiny faint">Full data needs a free NASA Earthdata login.</span></div>' +
+        '<div class="btn-row" style="margin-top:8px">' + (gr.h5 ? '<a class="btn btn-sm" data-h5 href="' + esc(gr.h5) + '" target="_blank" rel="noopener">⬇ HDF5 data</a>' : '') + (gr.qa ? '<a class="btn btn-sm" href="' + esc(gr.qa) + '" target="_blank" rel="noopener">QA report</a>' : '') + '<button class="btn btn-sm btn-ghost" type="button" data-edl>How to get full data?</button></div>' +
         '<div class="tiny faint mono" style="margin-top:6px">' + esc(gr.title) + '</div></div>';
       if (overlay) overlay.remove();
       TW.showOverlay(map, gr, 0.85).then(function (h) { overlay = h; return h.ready; }).then(function (h) {
@@ -322,10 +336,43 @@
   }
   TW.share = share;
 
+  /* Full-resolution data lives behind NASA Earthdata Login (NASA policy; the data server does not accept
+     cross-site credentials, so no web app can fetch it for you). Make that one-time step painless. */
+  TW.earthdataHelp = function (mode, url) {
+    var m = TW.modal('<div class="update-badge">NASA Earthdata · free</div><h2>' + (mode === 'kit' ? 'Your script is downloading' : 'Full-resolution NISAR data') + '</h2>' +
+      '<p class="small">NASA serves full NISAR HDF5 files to signed-in users. A free Earthdata account takes about a minute, and you only sign in once per browser.</p>' +
+      '<ol class="small"><li><a href="https://urs.earthdata.nasa.gov/users/new" target="_blank" rel="noopener">Create a free Earthdata account</a> (skip if you have one).</li>' +
+      (mode === 'kit'
+        ? '<li>Install once: <span class="mono">pip install earthaccess h5py numpy pyproj matplotlib</span></li><li>Run the downloaded <span class="mono">.py</span> file. It asks for your login once and downloads the products. The calibrated kit also writes a γ⁰ dB change map (PNG + data). Works on any computer or in Google Colab.</li>'
+        : '<li><a href="https://urs.earthdata.nasa.gov/" target="_blank" rel="noopener">Sign in once</a>. After that, every HDF5 button in TerraWaltz downloads directly.</li><li>For many files, use <b>⬇ Script</b>. It downloads a whole geometry with NASA\'s <span class="mono">earthaccess</span> tool.</li>') + '</ol>' +
+      '<div class="btn-row">' + (url ? '<a class="btn btn-lime" href="' + esc(url) + '" target="_blank" rel="noopener" id="edlGo">Continue to download</a>' : '') + '<button class="btn" data-close>Close</button></div>');
+    var go = $('#edlGo', m.el); if (go) go.addEventListener('click', function () { TW.pref.set('edlSeen', true); setTimeout(m.close, 300); });
+  };
+  /* Pass schedule → calendar file: the phone's own calendar alerts you even when the app is closed (works on iPhone too). */
+  TW.calendarFor = function (places) {
+    var ok = places.filter(function (p) { return p.passes && p.passes.length; });
+    if (!ok.length) { TW.toast('No pass schedule yet — NISAR needs at least one past pass here.', 'err'); return; }
+    TW.saveFile((ok.length === 1 ? 'nisar-passes-' + ok[0].name.replace(/[^a-z0-9]+/gi, '-').slice(0, 40) : 'nisar-passes-watchlist') + '.ics', TW.makeICS(ok), 'text/calendar');
+    TW.toast('📅 Open the downloaded file to add NISAR passes to your calendar. Alerts come from your calendar, even with the app closed.', '', 7000);
+  };
+  TW.nextPassesHtml = function (passes, latencyH) {
+    if (!passes.length) return '';
+    return '<div class="card tight" style="background:var(--bg2);margin:8px 0"><b>🛰 Next NISAR passes</b> <span class="tiny faint">predicted from the 12-day repeat orbit</span>' +
+      passes.slice(0, 4).map(function (p) {
+        var d = (new Date(p.next) - Date.now()) / 864e5;
+        return '<div class="small" style="margin-top:4px"><b>' + (d < 1 ? 'within 24 h' : 'in ' + Math.round(d) + ' days') + '</b> · ' + TW.fmtDT(p.next) + ' · T' + esc(p.track) + ' ' + esc(p.dir) + (p.confidence !== 'high' ? ' <span class="faint">(' + p.confidence + ' confidence)</span>' : '') + '</div>';
+      }).join('') + '<div class="tiny faint" style="margin-top:4px">New data usually appears ≈' + Math.round(latencyH / 24 * 10) / 10 + ' days after a pass.</div>' +
+      '<div class="btn-row" style="margin-top:6px"><button class="btn btn-sm btn-lime" data-cal>📅 Add to my calendar</button></div></div>';
+  };
+  TW.updateBadge = function (w) {
+    var n = (w || []).reduce(function (a, p) { return a + (p.newCount || 0); }, 0);
+    try { if (n && navigator.setAppBadge) navigator.setAppBadge(n); else if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* unsupported */ }
+  };
+
   /* ================= CHANGE LAB ================= */
   TW.views.change = { title: 'Change Lab', render: function (page, params) {
-    var state = { lat: params.lat ? +params.lat : null, lon: params.lon ? +params.lon : null, name: params.name || '', km: +(params.km || 24), stack: params.stack || null, a: params.a || null, b: params.b || null, thr: 18, rad: 2, mode: 'swipe' };
-    var N = 288, list = [], stacks = [], defo = [], SA = null, SB = null, res = null, flick = null, anim = null, alive = true;
+    var state = { lat: params.lat ? +params.lat : null, lon: params.lon ? +params.lon : null, name: params.name || '', km: +(params.km || 24), stack: params.stack || null, a: params.a || null, b: params.b || null, thr: 18, rad: 2, mode: 'swipe', auto: true, far: '99', norm: true, base: params.base === 'median' ? 'median' : 'single' };
+    var N = 288, list = [], stacks = [], defo = [], SA = null, SB = null, res = null, baseInfo = null, flick = null, anim = null, alive = true;
     page.innerHTML = '<div class="page-head"><div><div class="kicker">Change Lab</div><h1>Measure surface change between two NISAR passes</h1><p>Pick two dates from the same orbit geometry. TerraWaltz downloads both radar images from NASA, aligns them on a common grid in your browser, filters speckle and maps where the ground got brighter or darker to radar.</p></div></div><div id="lab"></div>';
     var lab = $('#lab', page), lastR = null;
       TW.on(lab, 'click', '[data-stack]', function (e, t) { state.stack = t.getAttribute('data-stack'); state.a = state.b = null; build(lastR); });
@@ -415,21 +462,27 @@
     function sampleGr(gr, box) {
       return TW.loadImage(gr.browse).then(function (img) { var geo = TW.georef(img, gr); if (!geo) throw new Error('No valid pixels'); return TW.sample(img, geo, box, N); });
     }
+    function detect() { return TW.changeDetect(SA, SB, N, { thr: state.thr, rad: state.rad, auto: state.auto, far: state.far, normalize: state.norm }); }
     function compute() {
       var A = byId(state.a), B = byId(state.b), box = TW.aoi(state.lat, state.lon, state.km), token = {};
-      compute.tok = token; SA = SB = res = null;
-      $('#statsCard', lab).innerHTML = '<h2>Change summary</h2><div class="small muted"><span class="spinner"></span> Downloading both radar images from NASA and aligning them…</div>';
+      compute.tok = token; SA = SB = res = null; baseInfo = null;
+      $('#statsCard', lab).innerHTML = '<h2>Change summary</h2><div class="small muted"><span class="spinner"></span> Downloading radar images from NASA and aligning them…</div>';
       prog(0.1);
-      var done = 0;
-      function step(s) { done++; prog(0.1 + done * 0.4); return s; }
-      Promise.all([sampleGr(A, box).then(step), sampleGr(B, box).then(step)]).then(function (s) {
+      /* "before" is either one date or the per-pixel median of up to 4 passes ending at A (temporal baseline) */
+      var its = stack().items, ai = its.indexOf(A), befores = state.base === 'median' ? its.slice(Math.max(0, ai - 3), ai + 1) : [A];
+      var total = befores.length + 1, done = 0;
+      function step(s) { done++; prog(0.1 + done / total * 0.85); return s; }
+      Promise.all(befores.map(function (g2) { return sampleGr(g2, box).then(step).catch(function () { step(); return null; }); }).concat([sampleGr(B, box).then(step)])).then(function (s) {
         if (compute.tok !== token || !alive) return;
-        SA = s[0]; SB = s[1];
-        if (SA.valid < 0.05 || SB.valid < 0.05) {
+        SB = s.pop();
+        var ok = s.filter(function (x) { return x && x.valid > 0.05; });
+        if (!ok.length || SB.valid < 0.05) {
           $('#statsCard', lab).innerHTML = '<h2>Change summary</h2><div class="banner">One of these passes barely covers the selected area (partial frame). Pick other dates or a larger area.</div>';
           prog(1); paint(); return;
         }
-        res = TW.changeDetect(SA, SB, N, state.thr, state.rad);
+        SA = ok.length > 1 ? TW.medianSample(ok) : ok[0];
+        baseInfo = ok.length > 1 ? 'median of ' + ok.length + ' passes (' + TW.fmtShort(befores[0].start) + ' – ' + TW.fmtShort(A.start) + ')' : null;
+        res = detect();
         prog(1); paint(); stats();
       }).catch(function (err) {
         if (compute.tok !== token) return;
@@ -442,7 +495,7 @@
       var v = $('#viewers', lab); if (!v) return;
       if (flick) { clearInterval(flick); flick = null; }
       var A = byId(state.a), B = byId(state.b);
-      var la = 'A · ' + TW.fmtShort(A.start), lb = 'B · ' + TW.fmtShort(B.start);
+      var la = baseInfo ? 'A · median baseline' : 'A · ' + TW.fmtShort(A.start), lb = 'B · ' + TW.fmtShort(B.start);
       v.innerHTML = '';
       if (!SA || !SB) { v.innerHTML = '<div class="viewer skel"></div>'; return; }
       var note = $('#vnote', lab);
@@ -471,7 +524,7 @@
         note.textContent = 'Blinking between the two dates — your eye picks out anything that moves or changes.';
       } else {
         var w3 = TW.el('div', 'viewer'), cc = document.createElement('canvas');
-        if (res) TW.paintChange(cc, res, N, state.thr, SB.rgba);
+        if (res) TW.paintChange(cc, res, N, res.thr, SB.rgba);
         w3.appendChild(cc); w3.insertAdjacentHTML('beforeend', '<span class="lbl l">Change A → B</span><span class="xhair"></span>');
         v.appendChild(w3);
         note.innerHTML = '<div class="legend-bar" style="margin:4px 0"></div><div class="small" style="display:flex;justify-content:space-between"><span style="color:var(--down)">◀ darker to radar</span><span>no change</span><span style="color:var(--up)">brighter ▶</span></div>';
@@ -481,26 +534,46 @@
       var c = $('#statsCard', lab); if (!res) return;
       var A = byId(state.a), B = byId(state.b), up = res.up * 100, dn = res.down * 100, mx = Math.max.apply(null, res.hist.concat([1]));
       var dom = up > dn * 1.5 && up > 2 ? 'up' : dn > up * 1.5 && dn > 2 ? 'down' : (up + dn > 4 ? 'mixed' : 'stable');
-      var verdict = { up: 'Mostly <b style="color:var(--up)">brightening</b>', down: 'Mostly <b style="color:var(--down)">darkening</b>', mixed: '<b>Mixed</b> brightening and darkening', stable: '<b>Little change</b> — the surface is stable to radar' }[dom];
-      c.innerHTML = '<h2>Change summary</h2><div class="small muted">' + TW.fmtDate(A.start) + ' → ' + TW.fmtDate(B.start) + ' · ' + TW.days(A.start, B.start) + ' days · ' + state.km + ' km box</div>' +
-        '<p style="margin-top:8px">' + verdict + '.</p>' +
+      var verdict = { up: 'Mostly <b style="color:var(--up)">brightening</b>', down: 'Mostly <b style="color:var(--down)">darkening</b>', mixed: '<b>Mixed</b> brightening and darkening', stable: '<b>Little significant change</b> — the surface is stable to radar' }[dom];
+      var expect = state.auto ? (100 - +state.far).toFixed(state.far === '99.9' ? 1 : 0) : null;
+      var hb = Math.round(res.thr / res.bw);
+      c.innerHTML = '<h2>Change summary</h2><div class="small muted">' + (baseInfo ? 'Baseline: ' + esc(baseInfo) : TW.fmtDate(A.start)) + ' → ' + TW.fmtDate(B.start) + ' · ' + TW.days(A.start, B.start) + ' days · ' + state.km + ' km box</div>' +
+        '<p style="margin-top:8px">' + verdict + '.' + (state.auto ? ' <span class="small muted">Only changes beyond ' + state.far + '% statistical confidence are counted.</span>' : '') + '</p>' +
         '<div class="grid g3" style="grid-template-columns:repeat(3,1fr)"><div class="stat" style="--c:var(--up)"><div class="v">' + up.toFixed(1) + '%</div><div class="l">brighter</div></div><div class="stat" style="--c:var(--down)"><div class="v">' + dn.toFixed(1) + '%</div><div class="l">darker</div></div><div class="stat"><div class="v">' + (res.mean >= 0 ? '+' : '') + res.mean.toFixed(1) + '</div><div class="l">mean Δ</div></div></div>' +
-        '<label class="field" style="margin-top:10px">Sensitivity threshold: <b id="thrV">' + state.thr + '</b> (browse DN)<input type="range" id="thr" min="6" max="60" value="' + state.thr + '"></label>' +
-        '<label class="field">Speckle smoothing: <b id="radV">' + (state.rad * 2 + 1) + '×' + (state.rad * 2 + 1) + '</b><input type="range" id="rad" min="0" max="5" value="' + state.rad + '"></label>' +
-        '<div class="small muted" style="margin-top:6px">Distribution of change (darker ◀ ▶ brighter)</div><div class="bars" style="height:60px">' + res.hist.map(function (h, i) { return '<div style="height:' + Math.max(1, h / mx * 100) + '%;background:' + (i < 20 - state.thr / 5 ? 'var(--down)' : i > 20 + state.thr / 5 ? 'var(--up)' : 'var(--faint)') + '"></div>'; }).join('') + '</div>' +
-        '<div class="btn-row" style="margin-top:10px"><button class="btn btn-sm btn-lime" id="dl">⬇ Download PNG</button><a class="btn btn-sm" href="' + TW.buildHash('explore', { lat: state.lat.toFixed(4), lon: state.lon.toFixed(4), name: state.name }) + '">View on map</a></div>' +
+        (expect ? '<p class="tiny faint" style="margin:6px 0 0">With no real change, ≈' + expect + '% of pixels would cross the threshold by chance — values well above that are real change.</p>' : '') +
+        '<div class="field" style="margin-top:10px">Threshold<div class="seg" role="group"><button data-th="auto" aria-pressed="' + state.auto + '">Auto · statistical</button><button data-th="manual" aria-pressed="' + !state.auto + '">Manual</button></div></div>' +
+        (state.auto ? '<label class="field">Confidence <select class="input" id="far">' + ['90', '95', '99', '99.9'].map(function (f) { return '<option value="' + f + '"' + (f === state.far ? ' selected' : '') + '>' + f + '%</option>'; }).join('') + '</select></label>'
+          : '<label class="field">Sensitivity threshold: <b>' + state.thr + '</b> (browse DN)<input type="range" id="thr" min="3" max="60" value="' + state.thr + '"></label>') +
+        '<label class="field">Speckle smoothing: <b>' + (state.rad * 2 + 1) + '×' + (state.rad * 2 + 1) + '</b><input type="range" id="rad" min="0" max="5" value="' + state.rad + '"></label>' +
+        '<div class="field">Before image<div class="seg" role="group"><button data-base="single" aria-pressed="' + (state.base !== 'median') + '">Single date (A)</button><button data-base="median" aria-pressed="' + (state.base === 'median') + '">Median of 4 passes</button></div></div>' +
+        '<label class="chip" style="margin-top:8px"><input type="checkbox" id="norm"' + (state.norm ? ' checked' : '') + '> Radiometric normalisation</label>' +
+        '<div class="small faint" style="margin-top:6px">Noise σ ≈ ' + res.sigma.toFixed(1) + ' DN · threshold ' + res.thr.toFixed(1) + ' DN' + (state.auto ? ' (' + res.z + 'σ)' : '') + (state.norm ? ' · gain ' + res.gain.toFixed(2) + ', offset ' + res.off.toFixed(1) + ' fitted on ' + Math.round(res.inv * 100) + '% stable pixels' : '') + '</div>' +
+        '<div class="small muted" style="margin-top:6px">Distribution of change (darker ◀ ▶ brighter)</div><div class="bars" style="height:60px">' + res.hist.map(function (h, i) { return '<div style="height:' + Math.max(1, h / mx * 100) + '%;background:' + (i < 20 - hb ? 'var(--down)' : i > 20 + hb ? 'var(--up)' : 'var(--faint)') + '"></div>'; }).join('') + '</div>' +
+        '<div class="btn-row" style="margin-top:10px"><button class="btn btn-sm btn-lime" id="dl">⬇ Download PNG</button><button class="btn btn-sm btn-primary" id="kit">🧪 Calibrated dB kit</button><a class="btn btn-sm" href="' + TW.buildHash('explore', { lat: state.lat.toFixed(4), lon: state.lon.toFixed(4), name: state.name }) + '">View on map</a></div>' +
         '<h3 style="margin-top:14px">What could this mean?</h3><div class="interp">' +
         '<div style="' + (dom === 'down' ? 'border-color:var(--down)' : '') + '"><b style="color:var(--down)">Darker to radar</b>Open water / flooding (calm water reflects the beam away) · forest clearing or burn scar · drying soil · wet snow · harvested fields</div>' +
         '<div style="' + (dom === 'up' ? 'border-color:var(--up)' : '') + '"><b style="color:var(--up)">Brighter to radar</b>New buildings or structures (double-bounce) · flooded forest (water + trunks) · growing crops · wetter soil · landslide debris, rougher surfaces</div></div>' +
-        '<p class="tiny faint" style="margin-top:8px">Computed from NISAR GCOV browse imagery — a fast, qualitative indicator. For calibrated σ⁰/γ⁰ values, download the HDF5 product.</p>';
-      $('#thr', c).addEventListener('input', TW.debounce(function (e) { state.thr = +e.target.value; res = TW.changeDetect(SA, SB, N, state.thr, state.rad); paint(); stats(); }, 120));
-      $('#rad', c).addEventListener('input', TW.debounce(function (e) { state.rad = +e.target.value; res = TW.changeDetect(SA, SB, N, state.thr, state.rad); paint(); stats(); }, 120));
+        '<p class="tiny faint" style="margin-top:8px">Fast in-browser analysis of NISAR browse imagery: normalised between dates and thresholded statistically. For calibrated γ⁰ in decibels at full resolution, use the 🧪 Calibrated dB kit.</p>';
+      var redo = function () { res = detect(); paint(); stats(); };
+      TW.$$('[data-th]', c).forEach(function (b) { b.addEventListener('click', function () { state.auto = b.getAttribute('data-th') === 'auto'; if (!state.auto) state.thr = Math.round(res.thr); redo(); }); });
+      TW.$$('[data-base]', c).forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-base'); if (v !== state.base) { state.base = v; compute(); } }); });
+      if ($('#far', c)) $('#far', c).addEventListener('change', function (e) { state.far = e.target.value; redo(); });
+      if ($('#thr', c)) $('#thr', c).addEventListener('input', TW.debounce(function (e) { state.thr = +e.target.value; redo(); }, 120));
+      $('#rad', c).addEventListener('input', TW.debounce(function (e) { state.rad = +e.target.value; redo(); }, 120));
+      $('#norm', c).addEventListener('change', function (e) { state.norm = e.target.checked; redo(); });
       $('#dl', c).addEventListener('click', function () { download(A, B); });
+      $('#kit', c).addEventListener('click', function () { calibratedKit(A, B); });
+    }
+    function calibratedKit(A, B) {
+      if (!A.h5 || !B.h5) { TW.toast('Full-resolution links are missing for one of these passes.', 'err'); return; }
+      var file = 'terrawaltz_change_' + A.start.slice(0, 10) + '_' + B.start.slice(0, 10) + '.py';
+      TW.saveFile(file, TW.makeCalibratedKit({ a: A.h5, b: B.h5, lat: state.lat, lon: state.lon, km: state.km, name: state.name || TW.fmtLL(state.lat, state.lon), file: file }), 'text/x-python');
+      TW.earthdataHelp('kit');
     }
     function download(A, B) {
       var pad = 16, top = 46, W = N * 3 + pad * 4, H = N + top + 40, c = document.createElement('canvas'); c.width = W; c.height = H;
       var x = c.getContext('2d'); x.fillStyle = '#0d0a22'; x.fillRect(0, 0, W, H);
-      var cc = document.createElement('canvas'); TW.paintChange(cc, res, N, state.thr, SB.rgba);
+      var cc = document.createElement('canvas'); TW.paintChange(cc, res, N, res.thr, SB.rgba);
       [canvasFor(SA), canvasFor(SB), cc].forEach(function (cv, i) { x.drawImage(cv, pad + i * (N + pad), top); });
       x.fillStyle = '#ecebff'; x.font = 'bold 16px system-ui, sans-serif';
       x.fillText('TerraWaltz · NISAR change at ' + (state.name || TW.fmtLL(state.lat, state.lon)), pad, 26);
@@ -644,19 +717,19 @@
 
   /* ================= WATCH ================= */
   TW.views.watch = { title: 'Watch', render: function (page) {
-    page.innerHTML = '<div class="page-head"><div><div class="kicker">Watchlist</div><h1>Places you are watching</h1><p>TerraWaltz checks NASA for new NISAR passes over these places every time you open the app — and in the background on devices that support it — then flags anything new.</p></div><div class="btn-row"><button class="btn btn-primary" id="checkAll">↻ Check for new passes</button><button class="btn" id="notif">🔔 Enable alerts</button></div></div><div id="wl" class="grid g3"></div>' +
-      '<div class="card" style="margin-top:14px"><h2>Background updates</h2><p class="small muted">On Android and desktop Chrome/Edge, an installed TerraWaltz can wake up a few times a day to fetch new NISAR passes and notify you — nothing runs on any server; each device fetches straight from NASA. On iPhone/iPad the app refreshes every time you open it.</p><div class="small" id="bgState"></div></div>';
+    page.innerHTML = '<div class="page-head"><div><div class="kicker">Watchlist</div><h1>Places you are watching</h1><p>TerraWaltz checks NASA for new NISAR passes over these places every time you open the app — and in the background on devices that support it — then flags anything new.</p></div><div class="btn-row"><button class="btn btn-primary" id="checkAll">↻ Check for new passes</button><button class="btn" id="notif">🔔 Enable alerts</button><button class="btn btn-lime" id="calAll">📅 Add all to calendar</button></div></div><div id="wl" class="grid g3"></div>' +
+      '<div class="card" style="margin-top:14px"><h2>Background updates</h2><p class="small muted">Three layers keep you informed, with no server. <b>① Calendar alerts:</b> NISAR repeats its orbit exactly every 12 days, so TerraWaltz predicts upcoming passes and the day new data should arrive. “📅 Add all to calendar” puts them in your own calendar, which alerts you even when the app is closed (iPhone, Android, any computer). <b>② Background refresh:</b> an installed TerraWaltz on Android or desktop Chrome/Edge wakes a few times a day to fetch new passes and notify you. <b>③ Instant catch-up:</b> every time you open or return to the app, it pulls the latest from NASA and shows a count on the app icon.</p><div class="small" id="bgState"></div></div>';
     function renderList() {
       TW.watch.list().then(function (w) {
         var el = $('#wl', page); if (!el) return;
         el.innerHTML = w.length ? w.map(function (p) {
-          return '<div class="card tight"><div style="display:flex;justify-content:space-between;gap:8px"><div><b>' + esc(p.name) + '</b>' + (p.newCount ? ' <span class="badge hot">' + p.newCount + ' new</span>' : '') + '<div class="small muted">' + TW.fmtLL(p.lat, p.lon) + '</div><div class="small faint">' + (p.lastSeen ? 'Latest pass: ' + TW.fmtDT(p.lastSeen) : 'Not checked yet') + '</div></div><button class="icon-btn" data-del="' + esc(p.id) + '" aria-label="Remove ' + esc(p.name) + '">✕</button></div>' +
+          return '<div class="card tight"><div style="display:flex;justify-content:space-between;gap:8px"><div><b>' + esc(p.name) + '</b>' + (p.newCount ? ' <span class="badge hot">' + p.newCount + ' new</span>' : '') + '<div class="small muted">' + TW.fmtLL(p.lat, p.lon) + '</div><div class="small faint">' + (p.lastSeen ? 'Latest pass: ' + TW.fmtDT(p.lastSeen) : 'Not checked yet') + '</div>' + (p.passes && p.passes[0] ? '<div class="small">🛰 Next pass ' + TW.fmtDT(p.passes[0].next) + '</div>' : '') + '</div><button class="icon-btn" data-del="' + esc(p.id) + '" aria-label="Remove ' + esc(p.name) + '">✕</button></div>' +
             '<div class="btn-row" style="margin-top:10px"><a class="btn btn-sm btn-lime" data-open="' + esc(p.id) + '" href="' + TW.buildHash('change', { lat: p.lat.toFixed(4), lon: p.lon.toFixed(4), name: p.name }) + '">◐ Change</a><a class="btn btn-sm" href="' + TW.buildHash('explore', { lat: p.lat.toFixed(4), lon: p.lon.toFixed(4), name: p.name }) + '">⌖ Explore</a><button class="btn btn-sm" data-off="' + esc(p.id) + '">⤓ Save offline</button></div><div class="progress hidden" data-pr="' + esc(p.id) + '" style="margin-top:8px"><i></i></div></div>';
         }).join('') : '<div class="empty" style="grid-column:1/-1">Nothing watched yet. Use <b>★ Watch</b> in Explore, Change Lab or Events.<br><br><a class="btn btn-primary" href="#/explore">Find a place</a></div>';
       });
     }
     TW.on(page, 'click', '[data-del]', function (e, t) { TW.watch.list().then(function (w) { return TW.watch.save(w.filter(function (x) { return x.id !== t.getAttribute('data-del'); })); }).then(renderList); });
-    TW.on(page, 'click', '[data-open]', function (e, t) { TW.watch.list().then(function (w) { w.forEach(function (x) { if (x.id === t.getAttribute('data-open')) x.newCount = 0; }); TW.watch.save(w); }); });
+    TW.on(page, 'click', '[data-open]', function (e, t) { TW.watch.list().then(function (w) { w.forEach(function (x) { if (x.id === t.getAttribute('data-open')) x.newCount = 0; }); TW.watch.save(w); TW.updateBadge(w); }); });
     TW.on(page, 'click', '[data-off]', function (e, t) {
       var id = t.getAttribute('data-off');
       TW.watch.list().then(function (w) {
@@ -666,6 +739,13 @@
       });
     });
     $('#checkAll', page).addEventListener('click', function () { TW.checkWatch(true).then(renderList); });
+    $('#calAll', page).addEventListener('click', function () {
+      TW.watch.list().then(function (w) {
+        if (!w.length) { TW.toast('Watch a place first.', 'err'); return; }
+        var need = w.some(function (p) { return !p.passes; });
+        (need ? TW.checkWatch(false) : Promise.resolve(w)).then(function (w2) { TW.calendarFor(w2); renderList(); });
+      });
+    });
     $('#notif', page).addEventListener('click', function () {
       if (!('Notification' in window)) { TW.toast('Notifications are not supported here — the app still flags new passes when opened.', 'err'); return; }
       Notification.requestPermission().then(function (p) {
@@ -689,14 +769,16 @@
       var found = 0;
       return w.reduce(function (p, place) {
         return p.then(function () {
-          return TW.search({ products: ['GCOV', 'GUNW', 'GOFF', 'UR'], point: [place.lat, place.lon], limit: 20, key: 'watch:' + place.id }).then(function (r) {
+          return TW.search({ products: ['GCOV', 'GUNW', 'GOFF', 'UR'], point: [place.lat, place.lon], limit: 60, key: 'watch:' + place.id }).then(function (r) {
             var newest = r.granules[0]; if (!newest) return;
+            place.passes = TW.predictPasses(r.granules); place.latencyH = TW.latencyHours(r.granules);
             if (place.lastSeen) { var n = r.granules.filter(function (x) { return x.start > place.lastSeen; }).length; if (n) { place.newCount = (place.newCount || 0) + n; found += n; } }
             if (!place.lastSeen || newest.start > place.lastSeen) place.lastSeen = newest.start;
           }).catch(function () { /* keep going */ });
         });
       }, Promise.resolve()).then(function () {
         return TW.watch.save(w).then(function () {
+          TW.lastWatchCheck = Date.now(); TW.updateBadge(w);
           if (verbose) TW.toast(found ? found + ' new NISAR pass' + (found > 1 ? 'es' : '') + ' over your places!' : 'Up to date — no new passes yet.');
           else if (found) TW.toast('★ ' + found + ' new NISAR pass' + (found > 1 ? 'es' : '') + ' over your watched places');
           return w;
@@ -781,9 +863,9 @@
       '<li><b>NASA EONET</b> — live natural events. <b>USGS</b> — earthquakes M5.5+.</li>' +
       '<li><b>NASA GIBS</b> — Blue Marble, Black Marble and daily MODIS optical imagery.</li>' +
       '<li>Basemaps © OpenStreetMap contributors, CARTO, Esri. Place search: OpenStreetMap Nominatim.</li></ul></div>' +
-      '<div class="card"><h2>How it stays fresh — without a server</h2><p class="small">TerraWaltz is a static web app. Every visitor\'s own browser fetches data directly from NASA\'s public APIs, so it keeps working when the developer\'s computer is off and scales to any number of users. A service worker stores the app and data you have viewed for offline use, checks for new app versions and — on supporting devices — refreshes NISAR passes in the background.</p>' +
+      '<div class="card"><h2>How it stays fresh — without a server</h2><p class="small">TerraWaltz is a static web app. Every visitor\'s own browser fetches data directly from NASA\'s public APIs, so it keeps working when the developer\'s computer is off and scales to any number of users. A service worker stores the app and data you have viewed for offline use, checks for new app versions. On supporting devices it also refreshes NISAR passes in the background. On every device, you can add predicted passes to your own calendar for alerts.</p>' +
       '<h3>Privacy &amp; security</h3><p class="small">No accounts, no cookies, no analytics, no tracking. Your watchlist stays on your device. A strict Content-Security-Policy limits the app to NASA and map-tile hosts; all external text is escaped before display.</p></div>' +
-      '<div class="card"><h2>Method &amp; limitations</h2><ul class="small"><li>Browse images (8-bit previews) are georeferenced by matching their valid-pixel extent to the CMR footprint, then reprojected to Web-Mercator — accurate to a few browse pixels.</li><li>Change maps are differences of log-scaled browse brightness after de-speckling: a fast, qualitative indicator, not calibrated σ⁰. Only same-track/frame pairs are compared.</li><li>NISAR products are currently “provisional”; coverage and latency are evolving.</li><li>Full-resolution HDF5 downloads require a free NASA Earthdata login.</li></ul></div>' +
+      '<div class="card"><h2>Method &amp; limitations</h2><ul class="small"><li>Browse images (8-bit previews) are georeferenced by matching their valid-pixel extent to the CMR footprint, then reprojected to Web-Mercator — accurate to a few browse pixels.</li><li>Change maps compare log-scaled browse brightness after de-speckling, <b>relative radiometric normalisation</b> on stable pixels and a <b>statistical (CFAR) threshold</b> set from the measured noise. You can also compare against a multi-pass median baseline. Only same-track/frame pairs are compared. For calibrated γ⁰ in dB at full resolution, the Change Lab generates a ready-to-run Python kit.</li><li>NISAR products are currently “provisional”; coverage and latency are evolving.</li><li>NASA serves full-resolution HDF5 files to signed-in users: a free Earthdata account and one sign-in per browser. TerraWaltz guides you through it and generates <span class="mono">earthaccess</span> download scripts.</li><li>Upcoming passes are predicted from NISAR\'s exact 12-day repeat orbit; schedule changes or data gaps can occur.</li></ul></div>' +
       '<div class="card"><h2>NISAR at a glance</h2><ul class="small"><li>Joint mission of NASA and ISRO, launched 30 July 2025 on a GSLV from Sriharikota, India.</li><li>L-band (NASA, λ ≈ 24 cm) and S-band (ISRO) SAR with a 12 m reflector antenna and ~242 km swath.</li><li>Maps nearly all of Earth\'s land and ice every 12 days, day and night, through clouds.</li></ul><p class="small muted">TerraWaltz v' + esc(TW.version) + ' · Source: <a href="https://github.com/samuelakosaonyejekwe/terrawaltz" target="_blank" rel="noopener">github.com/samuelakosaonyejekwe/terrawaltz</a> · MIT licence. Not an official NASA or ISRO product.</p></div></div>';
   } };
 

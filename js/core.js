@@ -1,7 +1,7 @@
 /* TerraWaltz core: helpers, storage, networking, router, history arrows, install + update flows. */
 (function (g) {
   'use strict';
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '1.1.0';
   var TW = g.TW = { version: APP_VERSION, views: {} };
 
   /* ---------- DOM helpers ---------- */
@@ -61,6 +61,8 @@
     opts = opts || {};
     var root = TW.$('#modalRoot'), bg = TW.el('div', 'modal-bg');
     bg.setAttribute('role', 'dialog'); bg.setAttribute('aria-modal', 'true');
+    if (opts.persist) bg.setAttribute('data-persist', '1');
+    bg._close = function () { close(); };
     bg.innerHTML = '<div class="modal"><button class="x" aria-label="Close">✕</button>' + innerHtml + '</div>';
     function close() { bg.remove(); document.removeEventListener('keydown', key); if (opts.onClose) opts.onClose(); }
     function key(e) { if (e.key === 'Escape') close(); }
@@ -88,6 +90,14 @@
     return fetchT(url, o.timeout || 25000, { mode: 'cors', credentials: 'omit' }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var hits = r.headers.get('CMR-Hits');
+      /* The service worker marks responses it served from its offline cache; treat those as saved data. */
+      if (r.headers.get('X-TW-Offline') || !TW.online()) {
+        var saved = +r.headers.get('X-TW-Saved') || null;
+        return KV.get(key).then(function (rec) {
+          if (rec && (!saved || rec.t >= saved)) return { data: rec.data, hits: rec.hits, time: rec.t, stale: true };
+          return r.json().then(function (data) { return { data: data, hits: hits == null ? null : +hits, time: saved || Date.now(), stale: true, unknownAge: !saved }; });
+        });
+      }
       return r.json().then(function (data) {
         var rec = { t: Date.now(), data: data, hits: hits == null ? null : +hits };
         if (o.store !== false) KV.set(key, rec);
@@ -132,6 +142,7 @@
   function render() {
     var r = TW.parseHash(), view = TW.views[r.name] || TW.views.live;
     if (cleanup) { try { cleanup(); } catch (e) { /* noop */ } cleanup = null; }
+    TW.$$('#modalRoot .modal-bg:not([data-persist])').forEach(function (m) { m._close(); });
     current = r.name;
     TW.$$('[data-route]').forEach(function (a) {
       var on = a.getAttribute('data-route') === r.name || (a.getAttribute('data-route') === 'more' && /^(watch|learn|about|install|more)$/.test(r.name));
@@ -243,7 +254,7 @@
       var m = TW.modal('<div class="update-badge">● Update available' + (v && v.version ? ' — v' + TW.esc(v.version) : '') + '</div>' +
         '<h2>A new version of TerraWaltz is ready</h2><p class="muted">Update now to get the latest features and fixes. Your saved places and offline data are kept.</p>' + notes +
         '<div class="btn-row" style="margin-top:12px"><button class="btn btn-lime" id="doUpdate">Update now</button><button class="btn btn-ghost" data-close>Later</button></div>',
-        { onClose: function () { TW._updShown = false; } });
+        { persist: true, onClose: function () { TW._updShown = false; } });
       TW.$('#doUpdate', m.el).addEventListener('click', function () {
         TW.pref.set('justUpdated', v && v.version ? v.version : true);
         if (worker) worker.postMessage({ type: 'SKIP_WAITING' }); else location.reload();
@@ -257,7 +268,7 @@
       TW.fetchT('version.json?t=' + Date.now(), 8000, { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }).then(function (v) {
         TW.modal('<div class="update-badge">✓ Updated</div><h2>TerraWaltz ' + TW.esc(v && v.version ? 'v' + v.version : 'is up to date') + '</h2>' +
           (v && v.notes ? '<p class="muted">What\'s new:</p><ul>' + v.notes.map(function (n) { return '<li>' + TW.esc(n) + '</li>'; }).join('') + '</ul>' : '') +
-          '<div class="btn-row"><button class="btn btn-primary" data-close>Great!</button></div>');
+          '<div class="btn-row"><button class="btn btn-primary" data-close>Great!</button></div>', { persist: true });
       });
     }
     if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;

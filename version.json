@@ -1,10 +1,13 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "date": "2026-10-26",
   "notes": [
-    "Live NISAR feed: newest GCOV, GUNW, GOFF and Urgent-Response passes from NASA",
-    "Change Lab: swipe, flicker and change maps between any two dates",
-    "Event Radar: NASA EONET + USGS hazards matched to NISAR before/after passes",
-    "Installable on any device, works offline and in airplane mode"
+    "Predicted NISAR passes for any place, from the exact 12-day repeat orbit",
+    "📅 Add passes to your calendar to get alerts on any phone, including iPhone, even with the app closed",
+    "App-icon badge and instant catch-up when you return to the app",
+    "Smarter change maps: radiometric normalisation, statistical (99% confidence) threshold, multi-pass median baseline",
+    "🧪 Calibrated dB kit: a ready-to-run Python script for full-resolution γ⁰ change from NASA HDF5 files",
+    "Guided free NASA Earthdata sign-in and one-click download scripts",
+    "Honest offline labels that show how old saved data is"
   ]
 }

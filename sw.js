@@ -1,6 +1,6 @@
 /* TerraWaltz service worker: offline app shell, cached NISAR imagery and map tiles, background refresh. */
 'use strict';
-var VERSION = '1.0.0';
+var VERSION = '1.1.0';
 var SHELL = 'tw-shell-' + VERSION, IMG = 'tw-nisar-img', TILES = 'tw-tiles', DATA = 'tw-data';
 var ASSETS = ['./', 'index.html', 'css/app.css', 'js/idb.js', 'js/core.js', 'js/nisar.js', 'js/views.js', 'js/learn.js', 'js/app.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png',
@@ -33,11 +33,24 @@ function cacheFirst(req, name, max) {
     });
   });
 }
+/* Copy a response with extra headers (saved-at time, offline marker) so the page can label data age honestly. */
+function withHeaders(res, extra) {
+  return res.blob().then(function (b) {
+    var h = new Headers(res.headers);
+    Object.keys(extra).forEach(function (k) { h.set(k, extra[k]); });
+    return new Response(b, { status: res.status, statusText: res.statusText, headers: h });
+  });
+}
 function networkFirst(req, name) {
   return fetch(req).then(function (res) {
-    if (res && res.ok) { var cl = res.clone(); caches.open(name).then(function (c) { c.put(req, cl); }); }
+    if (res && res.ok) {
+      var cl = res.clone();
+      withHeaders(cl, { 'X-TW-Saved': String(Date.now()) }).then(function (s) { return caches.open(name).then(function (c) { return c.put(req, s); }); }).catch(function () { /* quota */ });
+    }
     return res;
-  }).catch(function () { return caches.match(req).then(function (h) { return h || Response.error(); }); });
+  }).catch(function () {
+    return caches.match(req).then(function (h) { return h ? withHeaders(h, { 'X-TW-Offline': '1' }) : Response.error(); });
+  });
 }
 
 self.addEventListener('fetch', function (e) {
@@ -72,6 +85,8 @@ function refresh() {
       });
     }, fetch(base, { cache: 'no-store' }).catch(function () { /* warm cache */ })).then(function () {
       return KV.set('watch', w).then(function () {
+        var total = w.reduce(function (a, p) { return a + (p.newCount || 0); }, 0);
+        if (self.navigator && self.navigator.setAppBadge && total) self.navigator.setAppBadge(total).catch(function () { /* unsupported */ });
         if (!found) return;
         self.clients.matchAll().then(function (cs) { cs.forEach(function (c) { c.postMessage({ type: 'NEW_PASSES', count: found }); }); });
         if (self.Notification && Notification.permission === 'granted') {
