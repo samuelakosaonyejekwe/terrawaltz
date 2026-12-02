@@ -2,10 +2,10 @@
 (function (g) {
   'use strict';
   g.TW_RELEASE = {
-    version: '1.2.1',
+    version: '1.2.2',
     date: '2026-12-03',
     notes: [
-      'Now licensed under Apache-2.0: reuse is welcome with credit to the author',
+      'Now licensed under CPAL-1.0: reuse is welcome, with visible credit to the author',
       'Faster start-up: the app shell now opens straight from the device, online or offline',
       'Smaller offline storage: saved data is capped and cleaned automatically, and places you save for offline are kept',
       'New-pass alerts count real acquisitions and no longer miss passes that NASA publishes late',

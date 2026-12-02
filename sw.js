@@ -6,7 +6,7 @@ importScripts('js/release.js', 'js/idb.js', 'js/shared.js');
 
 /* BUILD is a hash of every file in ASSETS, written by `node tools/build.js`. Any change to the app
    changes this file's bytes, which is what makes browsers install the update. */
-var BUILD = 'f1a8068bb0b6';
+var BUILD = '80c59f34688c';
 var ASSETS = [
   './', 'index.html', 'css/app.css',
   'js/theme.js', 'js/release.js', 'js/idb.js', 'js/shared.js', 'js/core.js', 'js/nisar.js', 'js/views.js', 'js/learn.js', 'js/app.js',
