@@ -48,4 +48,10 @@ TerraWaltz is a static site. Every visitor's browser fetches data directly from 
 ## Data & credits
 NASA/JPL & ISRO (NISAR), Alaska Satellite Facility DAAC, NASA CMR, NASA EONET, NASA GIBS, USGS, Esri, OpenStreetMap contributors. Not an official NASA or ISRO product.
 
-MIT License.
+## License
+
+Copyright 2026 Samuel Akosa Onyejekwe. Licensed under the [Apache License 2.0](LICENSE).
+
+You may use and adapt this project, but you must keep the [NOTICE](NOTICE) file and credit the author: **"Based on TerraWaltz by Samuel Akosa Onyejekwe"**, with a link to this repository.
+
+Bundled Leaflet (BSD-2) and qrcode-generator (MIT) keep their own licences. Data and imagery remain the property of their providers.
